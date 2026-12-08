@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -91,6 +92,7 @@ public class DailyBriefingService {
      * 启动时及每次任务/项目增删改后调用：把当前未完成任务同步写入 Upstash Redis 快照。
      */
     @EventListener(ApplicationReadyEvent.class)
+    @Transactional(readOnly = true)
     public void syncBriefingSnapshot() {
         if (redisRestUrl == null || redisRestUrl.isBlank() || redisRestToken == null || redisRestToken.isBlank()) {
             return;
@@ -201,6 +203,7 @@ public class DailyBriefingService {
     /**
      * 立即生成今日 AI 早报，并按需试发到微信。
      */
+    @Transactional(readOnly = true)
     public Map<String, Object> runBriefingNow(boolean sendToWechat) {
         List<Task> activeTasks = taskRepository.findAll().stream()
                 .filter(t -> !"DONE".equalsIgnoreCase(t.getStatus()))
