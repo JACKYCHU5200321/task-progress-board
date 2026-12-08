@@ -97,21 +97,23 @@ public class AiController {
     public ResponseEntity<?> updateBriefingConfig(@RequestBody Map<String, Object> req) {
         boolean enabled = Boolean.TRUE.equals(req.get("enabled"));
         String time = req.get("time") != null ? req.get("time").toString() : "08:30";
+        String city = req.get("city") != null ? req.get("city").toString() : "";
         try {
-            return ResponseEntity.ok(dailyBriefingService.updateConfig(enabled, time));
+            return ResponseEntity.ok(dailyBriefingService.updateConfig(enabled, time, city));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
     }
 
     /**
-     * 立即生成今日 AI 早报预览，支持按需立即试发到微信。
+     * 立即生成今日 AI 管家早报预览，支持按需立即试发到微信。
      */
     @PostMapping("/briefing/run")
     public ResponseEntity<?> runBriefingNow(@RequestBody(required = false) Map<String, Object> req) {
         boolean sendToWechat = req != null && Boolean.TRUE.equals(req.get("sendToWechat"));
+        String city = (req != null && req.get("city") != null) ? req.get("city").toString() : "";
         try {
-            return ResponseEntity.ok(dailyBriefingService.runBriefingNow(sendToWechat));
+            return ResponseEntity.ok(dailyBriefingService.runBriefingNow(sendToWechat, city));
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body(Map.of("error", "生成早报失败：" + e.getMessage()));
         }

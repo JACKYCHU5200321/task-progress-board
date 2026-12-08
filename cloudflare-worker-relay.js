@@ -109,27 +109,69 @@ async function handleDailyBriefing(request, env) {
     }
   }
 
-  const shanghaiNow = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ');
-  let briefingText = '☀️ 早安！今天暂无待办任务，祝你拥有轻松高效的一天！';
+  const shanghaiDate = new Date(Date.now() + 8 * 3600 * 1000);
+  const shanghaiNow = shanghaiDate.toISOString().slice(0, 16).replace('T', ' ');
+  const shanghaiNowMs = shanghaiDate.getTime();
+  const weekNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const todayLabel = `${shanghaiNow} ${weekNames[shanghaiDate.getUTCDay()]}`;
+
+  const city = (reqBody.city || env.BRIEFING_CITY || '').trim();
+  const weatherSummary = await fetchWeatherSummary(city);
+
+  let briefingText = `☀️ 早安！今天是 ${todayLabel}${weatherSummary ? `\n🌤 今日天气：${weatherSummary}` : ''}\n\n目前暂无待办任务，好好享受轻松自在的一天吧！`;
 
   if (tasks.length > 0) {
     const sortedTasks = [...tasks].sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
-    const grouped = new Map();
+    const overdueLines = [];
+    const inProgressLines = [];
+    const soonLines = [];
+    const laterLines = [];
+    const sevenDaysMs = 7 * 24 * 3600 * 1000;
+
     for (const t of sortedTasks) {
       const proj = t.project || '未分类';
-      if (!grouped.has(proj)) grouped.set(proj, []);
-      const due = t.dueDate ? t.dueDate.replace('T', ' ') : '无截止';
-      grouped.get(proj).push(`• ${t.title} (${due})`);
-    }
-    const groupedText = Array.from(grouped.entries())
-      .map(([proj, items]) => `【${proj}】\n${items.join('\n')}`)
-      .join('\n\n');
+      const desc = t.description ? `（备注：${t.description}）` : '';
+      const dueStr = t.dueDate ? t.dueDate.replace('T', ' ') : '';
+      const dueMs = t.dueDate ? Date.parse(`${t.dueDate}:00Z`) : null;
 
-    const firstTask = sortedTasks[0];
-    const fallbackTip = firstTask
-      ? `💡 今日小建议：目前最临近的是「${firstTask.title}」，记得提前安排时间准备哦！`
-      : '💡 今日小建议：保持节奏，逐项推进就好！';
-    const fallbackMsg = `☀️ 早安！今天共有 ${tasks.length} 项待办等着你，一起元气满满地开始吧：\n\n${groupedText}\n\n${fallbackTip}`;
+      if (dueMs && dueMs < shanghaiNowMs) {
+        const overdueHours = Math.max(1, Math.floor((shanghaiNowMs - dueMs) / 3600000));
+        const tag = overdueHours >= 24 ? `已逾期${Math.floor(overdueHours / 24)}天` : `已逾期${overdueHours}小时`;
+        overdueLines.push(`• [${proj}] ${t.title}（截止 ${dueStr}，${tag}）${desc}`);
+      } else if (t.status === 'IN_PROGRESS') {
+        inProgressLines.push(`• [${proj}] ${t.title}${dueStr ? `，截止 ${dueStr}` : ''}${desc}`);
+      } else if (dueMs && dueMs - shanghaiNowMs <= sevenDaysMs) {
+        const daysLeft = Math.floor((dueMs - shanghaiNowMs) / (24 * 3600 * 1000));
+        const leftTag = daysLeft <= 0 ? '今天到期' : daysLeft === 1 ? '明天到期' : `${daysLeft}天后到期`;
+        soonLines.push(`• [${proj}] ${t.title}（截止 ${dueStr}，${leftTag}）${desc}`);
+      } else {
+        laterLines.push(`• [${proj}] ${t.title}${dueStr ? `（截止 ${dueStr}）` : '（无截止）'}${desc}`);
+      }
+    }
+
+    const structured = [
+      `当前北京时间：${todayLabel}`,
+      weatherSummary ? `今日当地天气：${weatherSummary}` : '',
+      `\n【已逾期任务（共${overdueLines.length}项）】\n${overdueLines.length ? overdueLines.join('\n') : '无'}`,
+      `\n【正在进行中（共${inProgressLines.length}项）】\n${inProgressLines.length ? inProgressLines.join('\n') : '无'}`,
+      `\n【7天内即将到期（共${soonLines.length}项）】\n${soonLines.length ? soonLines.join('\n') : '无'}`,
+      `\n【远期与其他待办（共${laterLines.length}项）】\n${laterLines.length ? laterLines.join('\n') : '无'}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const fallbackParts = [`☀️ 早安！今天是 ${todayLabel}`];
+    if (weatherSummary) fallbackParts.push(`🌤 今日天气：${weatherSummary}`);
+    if (overdueLines.length) fallbackParts.push(`\n⚠️ 已逾期（请优先处理或确认）：\n${overdueLines.join('\n')}`);
+    if (inProgressLines.length) fallbackParts.push(`\n🔥 正在进行中：\n${inProgressLines.join('\n')}`);
+    if (soonLines.length) fallbackParts.push(`\n⏳ 7天内即将到期：\n${soonLines.join('\n')}`);
+    if (laterLines.length) fallbackParts.push(`\n📌 远期排期（共 ${laterLines.length} 项）`);
+    fallbackParts.push(
+      overdueLines.length
+        ? '\n💡 管家小建议：今天先优先收尾或清理已逾期事项，再稳步推进进行中的任务哦！'
+        : '\n💡 管家小建议：今天没有逾期压力，按节奏推进进行中和近期任务就好！'
+    );
+    const fallbackMsg = fallbackParts.join('\n');
 
     if (env.AI_API_KEY) {
       try {
@@ -146,9 +188,10 @@ async function handleDailyBriefing(request, env) {
             messages: [
               {
                 role: 'system',
-                content: `你是 ActiDuo 贴心效率助手。现在北京时间是 ${shanghaiNow}。请根据已按项目分组的任务，写一份有温度、适合手机微信窄屏阅读的「每日早安行动简报」，包含三部分：1. 开头一句温暖自然的早安问候；2. 按【项目名】分组列出任务（• 开头，附带年份的完整截止日期时间如 2026-12-02 09:00，不要重复项目名，不要写提醒时间）；3. 结尾给出一句具体的「💡 今日小建议」。纯文本排版（不要用**或#），220字以内。`,
+                content:
+                  '你是 ActiDuo 贴心私人生活与工作管家。请根据已分类好的时间、天气和任务清单，写一份温暖、清晰、像真人管家一样的「每日早安简报」：1. 开头温暖问候，若有天气信息则附一句穿衣/带伞小提醒；2. 若有「已逾期」任务，必须明确指出它“已经过期了”，提醒尽快补救或确认清理，绝对不要说成“最近期”；3. 梳理「正在进行中」与「7天内即将到期」，保留带年份的截止时间（如 2026-12-08 18:00），不要写提醒时间；4. 远期任务一两句带过；5. 结尾给 2 句具体可落地的「💡 管家今日建议」。纯文本排版（可用少量 emoji 和 • 分条，不要用**或#），适合手机微信阅读，260~360字。',
               },
-              { role: 'user', content: groupedText },
+              { role: 'user', content: structured },
             ],
           }),
         });
@@ -179,10 +222,10 @@ async function handleDailyBriefing(request, env) {
 
   const pushPayload =
     wechatProvider === 'serverchan'
-      ? { title: '☀️ ActiDuo 今日早安简报', desp: briefingText }
+      ? { title: '☀️ ActiDuo 今日管家早报', desp: briefingText }
       : {
           token: wechatToken,
-          title: '☀️ ActiDuo 今日早安简报',
+          title: '☀️ ActiDuo 今日管家早报',
           content: wechatChannel === 'wechat' ? briefingText.replace(/\n/g, '<br/>') : briefingText,
           channel: wechatChannel,
           template: wechatChannel === 'wechat' ? 'html' : 'txt',
@@ -206,4 +249,53 @@ async function handleDailyBriefing(request, env) {
     pushText = await pushRes.text();
   }
   return new Response(pushText, { status: pushRes.status });
+}
+
+/**
+ * 通过 Open-Meteo 免费接口查询城市今日天气（无需 API Key）
+ */
+async function fetchWeatherSummary(city) {
+  if (!city) return '';
+  try {
+    const geoRes = await fetch(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=zh`
+    );
+    if (!geoRes.ok) return '';
+    const geo = await geoRes.json();
+    const loc = geo?.results?.[0];
+    if (!loc) return '';
+
+    const wRes = await fetch(
+      `https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FShanghai&forecast_days=1`
+    );
+    if (!wRes.ok) return '';
+    const w = await wRes.json();
+    const code = w?.daily?.weather_code?.[0] ?? 0;
+    const tMax = w?.daily?.temperature_2m_max?.[0];
+    const tMin = w?.daily?.temperature_2m_min?.[0];
+    const rain = w?.daily?.precipitation_probability_max?.[0];
+    if (tMax == null || tMin == null) return '';
+
+    const desc =
+      code === 0
+        ? '晴朗'
+        : code <= 3
+          ? '多云'
+          : code <= 48
+            ? '有雾'
+            : code <= 57
+              ? '毛毛雨'
+              : code <= 67
+                ? '降雨'
+                : code <= 77
+                  ? '降雪'
+                  : code <= 82
+                    ? '阵雨'
+                    : code >= 95
+                      ? '雷阵雨'
+                      : '阴天';
+    return `${city}，${desc}，${tMin}°C ~ ${tMax}°C${rain != null ? `，降水概率 ${rain}%` : ''}`;
+  } catch {
+    return '';
+  }
 }

@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -142,6 +143,7 @@ public class DailyBriefingService {
     public Map<String, Object> getConfig() {
         boolean enabled = false;
         String time = "08:30";
+        String city = "";
         String scheduleId = null;
 
         String raw = redisGet(CONFIG_KEY);
@@ -151,22 +153,28 @@ public class DailyBriefingService {
             if (parsedTime != null && parsedTime.matches("\\d{2}:\\d{2}")) {
                 time = parsedTime;
             }
+            String parsedCity = extractJsonString(raw, "city");
+            if (parsedCity != null) {
+                city = parsedCity;
+            }
             scheduleId = extractJsonString(raw, "scheduleId");
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("enabled", enabled);
         result.put("time", time);
+        result.put("city", city);
         result.put("scheduleId", scheduleId);
         result.put("cloudReady", isCloudBriefingReady());
         return result;
     }
 
     /**
-     * 更新每日早报开关与发送时间，并在 QStash 同步创建或删除定时 Cron 调度。
+     * 更新每日早报开关、发送时间与天气城市，并在 QStash 同步创建或删除定时 Cron 调度。
      */
-    public Map<String, Object> updateConfig(boolean enabled, String time) {
+    public Map<String, Object> updateConfig(boolean enabled, String time, String city) {
         String normalizedTime = (time != null && time.matches("\\d{2}:\\d{2}")) ? time : "08:30";
+        String normalizedCity = city != null ? city.trim() : "";
         Map<String, Object> current = getConfig();
         String oldScheduleId = (String) current.get("scheduleId");
 
@@ -181,13 +189,14 @@ public class DailyBriefingService {
                 throw new IllegalStateException("云端早报所需配置不完整，请先确认 QStash、Redis、Relay 与微信密钥");
             }
             syncBriefingSnapshot();
-            newScheduleId = createQstashSchedule(normalizedTime);
+            newScheduleId = createQstashSchedule(normalizedTime, normalizedCity);
         }
 
         String configJson = String.format(
-                "{\"enabled\":%s,\"time\":\"%s\",\"scheduleId\":%s}",
+                "{\"enabled\":%s,\"time\":\"%s\",\"city\":\"%s\",\"scheduleId\":%s}",
                 enabled,
                 normalizedTime,
+                escapeJson(normalizedCity),
                 newScheduleId != null ? "\"" + escapeJson(newScheduleId) + "\"" : "null"
         );
         redisSet(CONFIG_KEY, configJson);
@@ -196,24 +205,30 @@ public class DailyBriefingService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("enabled", enabled);
         result.put("time", normalizedTime);
+        result.put("city", normalizedCity);
         result.put("scheduleId", newScheduleId);
         result.put("cloudReady", isCloudBriefingReady());
         return result;
     }
 
     /**
-     * 立即生成今日 AI 早报，并按需试发到微信。
+     * 立即生成今日 AI 管家早报（含实时天气与逾期/进行中/即将到期分类），并按需试发到微信。
      */
     @Transactional(readOnly = true)
-    public Map<String, Object> runBriefingNow(boolean sendToWechat) {
+    public Map<String, Object> runBriefingNow(boolean sendToWechat, String cityOverride) {
         List<Task> activeTasks = taskRepository.findAll().stream()
                 .filter(t -> !"DONE".equalsIgnoreCase(t.getStatus()))
                 .toList();
 
-        String content = aiAssistantService.generateDailyBriefing(activeTasks);
+        String city = (cityOverride != null && !cityOverride.isBlank())
+                ? cityOverride.trim()
+                : (String) getConfig().getOrDefault("city", "");
+        String weatherSummary = fetchWeatherSummary(city);
+
+        String content = aiAssistantService.generateDailyBriefing(activeTasks, weatherSummary);
         boolean sent = false;
         if (sendToWechat) {
-            sent = wechatReminderService.sendDirectMessage("☀️ ActiDuo 今日早安简报", content);
+            sent = wechatReminderService.sendDirectMessage("☀️ ActiDuo 今日管家早报", content);
         }
 
         Map<String, Object> res = new LinkedHashMap<>();
@@ -223,7 +238,70 @@ public class DailyBriefingService {
         return res;
     }
 
-    private String createQstashSchedule(String time) {
+    /**
+     * 通过免费的 Open-Meteo 接口查询城市今日天气（无需 API Key，失败时静默降级）。
+     */
+    private String fetchWeatherSummary(String city) {
+        if (city == null || city.isBlank()) {
+            return null;
+        }
+        try {
+            String encoded = URLEncoder.encode(city.trim(), StandardCharsets.UTF_8);
+            String geoUrl = "https://geocoding-api.open-meteo.com/v1/search?name=" + encoded + "&count=1&language=zh";
+            HttpRequest geoReq = HttpRequest.newBuilder().uri(URI.create(geoUrl)).timeout(Duration.ofSeconds(5)).GET().build();
+            HttpResponse<String> geoRes = httpClient.send(geoReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (geoRes.statusCode() != 200) return null;
+
+            String lat = extractJsonNumber(geoRes.body(), "latitude");
+            String lon = extractJsonNumber(geoRes.body(), "longitude");
+            if (lat == null || lon == null) return null;
+
+            String forecastUrl = "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon
+                    + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FShanghai&forecast_days=1";
+            HttpRequest wReq = HttpRequest.newBuilder().uri(URI.create(forecastUrl)).timeout(Duration.ofSeconds(5)).GET().build();
+            HttpResponse<String> wRes = httpClient.send(wReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (wRes.statusCode() != 200) return null;
+
+            String codeStr = extractFirstArrayNumber(wRes.body(), "weather_code");
+            String tMax = extractFirstArrayNumber(wRes.body(), "temperature_2m_max");
+            String tMin = extractFirstArrayNumber(wRes.body(), "temperature_2m_min");
+            String rainProb = extractFirstArrayNumber(wRes.body(), "precipitation_probability_max");
+            if (tMax == null || tMin == null) return null;
+
+            int code = codeStr != null ? (int) Double.parseDouble(codeStr) : 0;
+            String desc = mapWeatherCode(code);
+            return String.format("%s，%s，%s°C ~ %s°C%s",
+                    city.trim(), desc, tMin, tMax,
+                    rainProb != null ? "，降水概率 " + rainProb + "%" : "");
+        } catch (Exception e) {
+            log.debug("查询天气失败，跳过天气段落: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private static String extractJsonNumber(String json, String key) {
+        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)").matcher(json);
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static String extractFirstArrayNumber(String json, String key) {
+        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\\[\\s*(-?\\d+(?:\\.\\d+)?)").matcher(json);
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static String mapWeatherCode(int code) {
+        if (code == 0) return "晴朗";
+        if (code <= 3) return "多云";
+        if (code <= 48) return "有雾";
+        if (code <= 57) return "毛毛雨";
+        if (code <= 67) return "降雨";
+        if (code <= 77) return "降雪";
+        if (code <= 82) return "阵雨";
+        if (code >= 95) return "雷阵雨";
+        return "阴天";
+    }
+
+    private String createQstashSchedule(String time, String city) {
         try {
             String[] parts = time.split(":");
             int hour = Integer.parseInt(parts[0]);
@@ -239,8 +317,9 @@ public class DailyBriefingService {
             String channel = (wechatChannel == null || wechatChannel.isBlank()) ? "wechat" : wechatChannel.trim();
 
             String payload = String.format(
-                    "{\"targetUrl\":\"%s\",\"wechatProvider\":\"%s\",\"wechatChannel\":\"%s\",\"wechatToken\":\"%s\"}",
-                    escapeJson(targetUrl), escapeJson(wechatProvider), escapeJson(channel), escapeJson(wechatToken.trim())
+                    "{\"targetUrl\":\"%s\",\"wechatProvider\":\"%s\",\"wechatChannel\":\"%s\",\"wechatToken\":\"%s\",\"city\":\"%s\"}",
+                    escapeJson(targetUrl), escapeJson(wechatProvider), escapeJson(channel),
+                    escapeJson(wechatToken.trim()), escapeJson(city != null ? city : "")
             );
 
             HttpRequest req = HttpRequest.newBuilder()

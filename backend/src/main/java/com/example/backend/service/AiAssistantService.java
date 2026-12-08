@@ -9,6 +9,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -157,53 +158,97 @@ public class AiAssistantService {
     }
 
     /**
-     * 根据当前未完成任务列表生成今日行动早报（包含逾期提醒、今日聚焦与未来7天预告）。
-     *
-     * @param activeTasks 所有未完成的任务
-     * @return 适合微信阅读的纯文本早报内容
+     * 根据当前未完成任务列表与今日天气，生成贴心私人管家风格的「每日早安行动简报」。
+     * 明确区分「已逾期」「正在进行中」「即将到期」「其他待办」，避免 AI 把已过期任务误判为近期任务。
      */
-    public String generateDailyBriefing(List<Task> activeTasks) {
+    public String generateDailyBriefing(List<Task> activeTasks, String weatherSummary) {
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
+        String[] weekDays = {"", "周一", "周二", "周三", "周四", "周五", "周六", "周日"};
+        String todayHeader = now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                + " " + weekDays[now.getDayOfWeek().getValue()];
+
         if (activeTasks == null || activeTasks.isEmpty()) {
-            return "☀️ 早安！今天暂无待办任务，祝你拥有轻松高效的一天！";
+            String weatherLine = (weatherSummary != null && !weatherSummary.isBlank())
+                    ? "\n🌤 今日天气：" + weatherSummary : "";
+            return "☀️ 早安！今天是 " + todayHeader + weatherLine + "\n\n目前所有待办都已经清空啦，好好享受轻松自在的一天吧！";
         }
 
         if (!isConfigured()) {
             throw new IllegalStateException("未配置 ai.api-key");
         }
 
-        Map<String, List<Task>> byProject = activeTasks.stream()
-                .collect(Collectors.groupingBy(
-                        t -> t.getProject() != null ? t.getProject().getName() : "未分类",
-                        LinkedHashMap::new,
-                        Collectors.toList()
-                ));
+        List<String> overdueLines = new ArrayList<>();
+        List<String> inProgressLines = new ArrayList<>();
+        List<String> soonLines = new ArrayList<>();
+        List<String> laterLines = new ArrayList<>();
 
-        StringBuilder groupedText = new StringBuilder();
-        byProject.forEach((projName, list) -> {
-            groupedText.append("【").append(projName).append("】\n");
-            for (Task t : list) {
-                String due = (t.getDueDate() != null && !t.getDueDate().isBlank())
-                        ? t.getDueDate().replace('T', ' ')
-                        : "无截止";
-                groupedText.append("• ").append(t.getTitle()).append(" (").append(due).append(")");
-                if (t.getDescription() != null && !t.getDescription().isBlank()) {
-                    groupedText.append(" - ").append(t.getDescription().trim());
+        LocalDateTime sevenDaysLater = now.plusDays(7);
+        List<Task> sorted = activeTasks.stream()
+                .sorted((a, b) -> {
+                    String da = a.getDueDate() != null ? a.getDueDate() : "9999";
+                    String db = b.getDueDate() != null ? b.getDueDate() : "9999";
+                    return da.compareTo(db);
+                })
+                .toList();
+
+        for (Task t : sorted) {
+            String proj = t.getProject() != null ? t.getProject().getName() : "未分类";
+            String desc = (t.getDescription() != null && !t.getDescription().isBlank())
+                    ? "（备注：" + t.getDescription().trim() + "）" : "";
+            LocalDateTime due = null;
+            if (t.getDueDate() != null && !t.getDueDate().isBlank()) {
+                try {
+                    due = LocalDateTime.parse(t.getDueDate(), FMT);
+                } catch (Exception ignored) {
                 }
-                groupedText.append("\n");
             }
-        });
+
+            if (due != null && due.isBefore(now)) {
+                long overdueHours = Math.max(1, Duration.between(due, now).toHours());
+                String overdueTag = overdueHours >= 24
+                        ? "已逾期" + (overdueHours / 24) + "天"
+                        : "已逾期" + overdueHours + "小时";
+                overdueLines.add(String.format("• [%s] %s（截止 %s，%s）%s",
+                        proj, t.getTitle(), t.getDueDate().replace('T', ' '), overdueTag, desc));
+            } else if ("IN_PROGRESS".equalsIgnoreCase(t.getStatus())) {
+                String dueTag = t.getDueDate() != null ? "，截止 " + t.getDueDate().replace('T', ' ') : "";
+                inProgressLines.add(String.format("• [%s] %s%s%s", proj, t.getTitle(), dueTag, desc));
+            } else if (due != null && !due.isAfter(sevenDaysLater)) {
+                long daysLeft = Duration.between(now.toLocalDate().atStartOfDay(), due.toLocalDate().atStartOfDay()).toDays();
+                String leftTag = daysLeft <= 0 ? "今天到期" : (daysLeft == 1 ? "明天到期" : daysLeft + "天后到期");
+                soonLines.add(String.format("• [%s] %s（截止 %s，%s）%s",
+                        proj, t.getTitle(), t.getDueDate().replace('T', ' '), leftTag, desc));
+            } else {
+                String dueTag = t.getDueDate() != null ? "（截止 " + t.getDueDate().replace('T', ' ') + "）" : "（无截止时间）";
+                laterLines.add(String.format("• [%s] %s%s%s", proj, t.getTitle(), dueTag, desc));
+            }
+        }
+
+        StringBuilder structured = new StringBuilder();
+        structured.append("当前北京时间：").append(todayHeader).append("\n");
+        if (weatherSummary != null && !weatherSummary.isBlank()) {
+            structured.append("今日当地天气：").append(weatherSummary).append("\n");
+        }
+        structured.append("\n【已逾期任务（共").append(overdueLines.size()).append("项）】\n")
+                .append(overdueLines.isEmpty() ? "无\n" : String.join("\n", overdueLines) + "\n");
+        structured.append("\n【正在进行中（共").append(inProgressLines.size()).append("项）】\n")
+                .append(inProgressLines.isEmpty() ? "无\n" : String.join("\n", inProgressLines) + "\n");
+        structured.append("\n【7天内即将到期（共").append(soonLines.size()).append("项）】\n")
+                .append(soonLines.isEmpty() ? "无\n" : String.join("\n", soonLines) + "\n");
+        structured.append("\n【远期与其他待办（共").append(laterLines.size()).append("项）】\n")
+                .append(laterLines.isEmpty() ? "无\n" : String.join("\n", laterLines) + "\n");
 
         String systemPrompt = """
-                你是 ActiDuo 贴心效率助手。现在是 %s。
-                请根据已按项目分好组的待办任务，写一份有温度、适合手机微信窄屏阅读的「每日早安行动简报」，严格包含以下三部分：
-                1. 开头：用一句温暖自然的早安问候开场（结合今天日期和任务情况，不要生硬）；
-                2. 中间：按【项目名】分组列出任务，每组内按时间从近到远排序；每行用 • 开头并附完整截止日期时间（如 2026-12-02 09:00），不要重复写项目名，也不要写“提醒时间”；
-                3. 结尾：给出一句具体、贴心的「💡 今日小建议」（比如哪件事最临近、今天可以提前准备什么）。
-                要求：纯文本排版（不要用 markdown 的 ** 或 #），总字数控制在 220 字以内。
-                """.formatted(now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+                你是 ActiDuo 贴心私人生活与工作管家。请根据已分类好的时间、天气和任务清单，写一份温暖、清晰、像真人管家一样的「每日早安简报」：
+                1. 开头：温暖早安问候；若提供了天气信息，顺带给一句贴心的穿衣/带伞小提醒；
+                2. 重点提醒「⚠️ 已逾期」：如果有已逾期任务，必须明确指出它“已经过期了”，提醒用户尽快收尾、改期或清理，绝对不要把已逾期说成“最近期”；
+                3. 梳理「🔥 正在进行中」与「⏳ 近期即将到期」：按清晰小节列出，保留带年份的截止时间（如 2026-12-08 18:00），同一项目合并表达、不要写“提醒时间”；
+                4. 远期任务一两句轻轻带过即可；
+                5. 结尾：给出 2 句具体可落地的「💡 管家今日建议」（先做什么、再做什么）。
+                要求：纯文本排版（可用少量 emoji 和 • 分条，不要用 markdown 的 ** 或 #），适合手机微信阅读，字数控制在 260~360 字。
+                """;
 
-        return callChatCompletion(systemPrompt, groupedText.toString()).trim();
+        return callChatCompletion(systemPrompt, structured.toString()).trim();
     }
 
     /**

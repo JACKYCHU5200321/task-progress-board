@@ -375,7 +375,7 @@ function App() {
 
   const [reminderConfig, setReminderConfig] = useState({ wechatConfigured: false, wechatProvider: 'pushplus' })
   const [aiStatus, setAiStatus] = useState({ configured: false, model: 'qwen3.8-flash' })
-  const [briefingConfig, setBriefingConfig] = useState({ enabled: false, time: '08:30', cloudReady: false })
+  const [briefingConfig, setBriefingConfig] = useState({ enabled: false, time: '08:30', city: '', cloudReady: false })
   const [briefingPreview, setBriefingPreview] = useState('')
   const [briefingLoading, setBriefingLoading] = useState(false)
   const [briefingSaving, setBriefingSaving] = useState(false)
@@ -813,20 +813,20 @@ function App() {
     showToast('已导出全部项目与任务 JSON 备份')
   }
 
-  /** 保存每日 AI 早报开关与发送时间（同步创建或撤回云端 Cron 调度） */
-  const handleSaveBriefingConfig = async (nextEnabled, nextTime) => {
+  /** 保存每日 AI 早报开关、发送时间与天气城市（同步创建或撤回云端 Cron 调度） */
+  const handleSaveBriefingConfig = async (nextEnabled, nextTime, nextCity) => {
     setError('')
     setBriefingSaving(true)
     try {
       const res = await fetch(`${API_URL}/ai/briefing/config`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: nextEnabled, time: nextTime }),
+        body: JSON.stringify({ enabled: nextEnabled, time: nextTime, city: nextCity || '' }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || '保存每日早报设置失败')
       setBriefingConfig(data)
-      showToast(data.enabled ? `已开启每日 ${data.time} 云端 AI 早报` : '已关闭每日 AI 早报')
+      showToast(data.enabled ? `已开启每日 ${data.time} 云端 AI 管家早报` : '已关闭每日 AI 早报')
     } catch (err) {
       setError(err.message)
     } finally {
@@ -834,7 +834,7 @@ function App() {
     }
   }
 
-  /** 立即生成今日 AI 早报预览，可选同时试发到微信 */
+  /** 立即生成今日 AI 管家早报预览，可选同时试发到微信 */
   const handleRunBriefingNow = async (sendToWechat) => {
     setError('')
     setBriefingLoading(true)
@@ -842,7 +842,7 @@ function App() {
       const res = await fetch(`${API_URL}/ai/briefing/run`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sendToWechat }),
+        body: JSON.stringify({ sendToWechat, city: briefingConfig.city || '' }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || '生成早报失败')
@@ -1051,11 +1051,19 @@ function App() {
                     value={briefingConfig.time}
                     onChange={(e) => setBriefingConfig((prev) => ({ ...prev, time: e.target.value }))}
                   />
+                  <input
+                    type="text"
+                    className="briefing-time-input"
+                    style={{ width: 132, fontWeight: 500 }}
+                    placeholder="天气城市(如:深圳)"
+                    value={briefingConfig.city || ''}
+                    onChange={(e) => setBriefingConfig((prev) => ({ ...prev, city: e.target.value }))}
+                  />
                   <button
                     type="button"
                     className="primary-btn"
                     disabled={briefingSaving}
-                    onClick={() => handleSaveBriefingConfig(!briefingConfig.enabled, briefingConfig.time)}
+                    onClick={() => handleSaveBriefingConfig(!briefingConfig.enabled, briefingConfig.time, briefingConfig.city)}
                   >
                     {briefingSaving
                       ? '同步中...'
@@ -1068,9 +1076,9 @@ function App() {
                       type="button"
                       className="pill-action-btn primary-pill"
                       disabled={briefingSaving}
-                      onClick={() => handleSaveBriefingConfig(true, briefingConfig.time)}
+                      onClick={() => handleSaveBriefingConfig(true, briefingConfig.time, briefingConfig.city)}
                     >
-                      更新时间
+                      保存时间与城市
                     </button>
                   )}
                   <button
