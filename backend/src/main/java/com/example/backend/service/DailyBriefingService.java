@@ -172,16 +172,15 @@ public class DailyBriefingService {
     /**
      * 更新每日早报开关、发送时间与天气城市，并在 QStash 同步创建或删除定时 Cron 调度。
      */
+    @Transactional(readOnly = true)
     public Map<String, Object> updateConfig(boolean enabled, String time, String city) {
         String normalizedTime = (time != null && time.matches("\\d{2}:\\d{2}")) ? time : "08:30";
         String normalizedCity = city != null ? city.trim() : "";
         Map<String, Object> current = getConfig();
         String oldScheduleId = (String) current.get("scheduleId");
 
-        // 先清理旧的 Cron Schedule，避免重复推送
-        if (oldScheduleId != null && !oldScheduleId.isBlank()) {
-            deleteQstashSchedule(oldScheduleId);
-        }
+        // 先彻底清理所有指向 /briefing 的旧 Cron Schedule（含历史遗留孤儿任务），杜绝重复连发
+        deleteAllBriefingSchedules(oldScheduleId);
 
         String newScheduleId = null;
         if (enabled) {
@@ -329,6 +328,7 @@ public class DailyBriefingService {
                     .header("Content-Type", "application/json")
                     .header("Upstash-Forward-Content-Type", "application/json")
                     .header("Upstash-Cron", cronExpr)
+                    .header("Upstash-Retries", "0")
                     .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
                     .build();
 
@@ -343,6 +343,41 @@ public class DailyBriefingService {
             throw new RuntimeException("QStash 创建定时早报失败: status=" + response.statusCode() + ", body=" + response.body());
         } catch (Exception e) {
             throw new RuntimeException("创建每日早报定时失败: " + e.getMessage(), e);
+        }
+    }
+
+    private void deleteAllBriefingSchedules(String knownScheduleId) {
+        java.util.Set<String> idsToDelete = new java.util.LinkedHashSet<>();
+        if (knownScheduleId != null && !knownScheduleId.isBlank()) {
+            idsToDelete.add(knownScheduleId);
+        }
+        if (qstashToken != null && !qstashToken.isBlank()) {
+            try {
+                String listUrl = stripTrailingSlash(qstashBaseUrl.trim()) + "/v2/schedules";
+                HttpRequest req = HttpRequest.newBuilder()
+                        .uri(URI.create(listUrl))
+                        .timeout(Duration.ofSeconds(10))
+                        .header("Authorization", "Bearer " + qstashToken.trim())
+                        .GET()
+                        .build();
+                HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (resp.statusCode() >= 200 && resp.statusCode() < 300 && resp.body() != null) {
+                    // 匹配所有 destination 指向 /briefing 的 scheduleId
+                    Pattern entryPattern = Pattern.compile("\\{[^{}]*\"scheduleId\"\\s*:\\s*\"([^\"]+)\"[^{}]*\\}");
+                    Matcher m = entryPattern.matcher(resp.body());
+                    while (m.find()) {
+                        String obj = m.group(0);
+                        if (obj.contains("/briefing")) {
+                            idsToDelete.add(m.group(1));
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("列举 QStash 定时任务以清理残留早报失败", e);
+            }
+        }
+        for (String id : idsToDelete) {
+            deleteQstashSchedule(id);
         }
     }
 

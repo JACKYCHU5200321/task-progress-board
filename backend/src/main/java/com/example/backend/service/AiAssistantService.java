@@ -265,9 +265,10 @@ public class AiAssistantService {
                 )
         );
 
+        String cleanKey = apiKey.trim().replaceFirst("(?i)^Bearer\\s+", "");
         Map<String, Object> response = restClient.post()
                 .uri(baseUrl.trim())
-                .header("Authorization", "Bearer " + apiKey.trim())
+                .header("Authorization", "Bearer " + cleanKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body)
                 .retrieve()
