@@ -62,6 +62,7 @@ public class TaskController {
         return Map.of(
                 "wechatConfigured", wechatReminderService.isConfigured(),
                 "wechatProvider", wechatReminderService.getProvider(),
+                "barkConfigured", wechatReminderService.isBarkConfigured(),
                 "emailConfigured", false
         );
     }

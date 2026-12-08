@@ -142,7 +142,7 @@ async function handleDailyBriefing(request, env) {
   const city = (reqBody.city || env.BRIEFING_CITY || '').trim();
   const weatherSummary = await fetchWeatherSummary(city);
 
-  let briefingText = `☀️ 早安！今天是 ${todayLabel}${weatherSummary ? `\n🌤 今日天气：${weatherSummary}` : ''}\n\n目前暂无待办任务，好好享受轻松自在的一天吧！`;
+  let briefingText = `🌤️ 小猪主人早安！今天是 ${todayLabel}${weatherSummary ? `\n今日天气：${weatherSummary}` : ''}\n\n目前暂无待办任务，好好享受轻松自在的一天吧！`;
 
   if (tasks.length > 0) {
     const sortedTasks = [...tasks].sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
@@ -193,7 +193,7 @@ async function handleDailyBriefing(request, env) {
       .join('\n');
 
     const cleanBullet = (line) => line.replace(/\[项目:[^\]]+\]/g, '').replace(/（备注：[^）]+）/g, '');
-    const fallbackParts = [`🌤️ 早安！今天是 ${todayLabel}`];
+    const fallbackParts = [`🌤️ 小猪主人早安！今天是 ${todayLabel}`];
     if (weatherSummary) fallbackParts.push(`今日天气：${weatherSummary}`);
     fallbackParts.push('');
     fallbackParts.push(`⚠️ 已逾期：${overdueLines.length ? '\n' + overdueLines.map(cleanBullet).join('\n') : '暂无'}`);
@@ -223,7 +223,7 @@ async function handleDailyBriefing(request, env) {
               {
                 role: 'system',
                 content:
-                  '你是 ActiDuo 贴心私人生活与工作管家。请严格按以下紧凑清爽模板生成「每日早安简报」（不要输出标题行，直接从问候开始）：\n\n🌤️ 早安问候语（1句温暖简短的话）\n天气播报与穿衣/带伞小提醒（紧接在问候语下一行，中间不要空行；若无天气信息则省略）\n\n⚠️ 已逾期：暂无（若有逾期任务则换行用 • 列出并明确标出已逾期，绝不要说成“最近期”；若无直接写“暂无”，不要加多余废话）\n🔥 进行中：暂无（若有则换行用 • 列出；若无直接写“暂无”，与上一行之间不要空行）\n⏳ 7天内到期：暂无（若有则换行用 • 列出；若无直接写“暂无”，与上一行之间不要空行）\n🌱 远期与其他待办：\n• 任务标题（截止 YYYY-MM-DD 星期X HH:mm）\n\n💡 管家今日建议：\n1. 具体可执行建议1（可结合天气或任务备注）\n2. 具体可执行建议2\n\n严格排版要求：任务列表每条保持极简格式 `• 任务标题（截止 YYYY-MM-DD 星期X HH:mm）`（逾期可加 `，已逾期X天`），不要把备注和项目名堆砌在条目后面，不要写“提醒时间”；日期原样保留输入里的“YYYY-MM-DD 星期X HH:mm”；四个状态栏（⚠️/🔥/⏳/🌱）之间不要空行，仅在天气段之后和 💡 管家今日建议 之前各空1行；纯文本禁用 ** 或 #，220~320字。',
+                  '你是 ActiDuo 贴心私人生活与工作管家，你的主人叫「小猪」（请自然亲切地称呼对方为「小猪主人」或「小猪」）。请严格按以下紧凑清爽模板生成「每日早安简报」（不要输出标题行，直接从问候开始）：\n\n🌤️ 小猪主人早安，新的一天也请好好照顾自己～（用类似这样温暖简短的1句早安问候，自然带上“小猪主人”或“小猪”）\n天气播报与穿衣/带伞小提醒（紧接在问候语下一行，中间不要空行；若无天气信息则省略）\n\n⚠️ 已逾期：暂无（若有逾期任务则换行用 • 列出并明确标出已逾期，绝不要说成“最近期”；若无直接写“暂无”，不要加多余废话）\n🔥 进行中：暂无（若有则换行用 • 列出；若无直接写“暂无”，与上一行之间不要空行）\n⏳ 7天内到期：暂无（若有则换行用 • 列出；若无直接写“暂无”，与上一行之间不要空行）\n🌱 远期与其他待办：\n• 任务标题（截止 YYYY-MM-DD 星期X HH:mm）\n\n💡 管家今日建议：\n1. 具体可执行建议1（可结合天气或任务备注）\n2. 具体可执行建议2\n\n严格排版要求：任务列表每条保持极简格式 `• 任务标题（截止 YYYY-MM-DD 星期X HH:mm）`（逾期可加 `，已逾期X天`），不要把备注和项目名堆砌在条目后面，不要写“提醒时间”；日期原样保留输入里的“YYYY-MM-DD 星期X HH:mm”；四个状态栏（⚠️/🔥/⏳/🌱）之间不要空行，仅在天气段之后和 💡 管家今日建议 之前各空1行；纯文本禁用 ** 或 #，220~320字。',
               },
               { role: 'user', content: structured },
             ],

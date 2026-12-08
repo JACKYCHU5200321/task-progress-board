@@ -751,7 +751,7 @@ function App() {
         const only = createdList[0]
         showToast(
           only.wechatRemindStatus === 'SCHEDULED'
-            ? `✨ 已创建「${only.title}」并预约微信提醒`
+            ? `✨ 已创建「${only.title}」并预约云端提醒（微信 + Bark）`
             : only.wechatRemindStatus === 'QUEUED_LOCAL'
               ? `✨ 已创建「${only.title}」（>7天远期排期，临近自动入云）`
               : `✨ 已由 ActiDuo AI 创建任务「${only.title}」`
@@ -1036,8 +1036,8 @@ function App() {
               <section className="briefing-card">
                 <div className="briefing-header">
                   <div className="briefing-title-group">
-                    <h3>☀️ 每日 AI 早安行动简报</h3>
-                    <p>每天定时由云端汇总你的逾期、今日到期与未来 7 天任务，并发送到微信（离线也能收到）</p>
+                    <h3>☀️ 每日 AI 管家早报</h3>
+                    <p>每天定时由云端汇总实时天气与逾期、进行中、7天内及远期任务，同步推送至微信与 Bark（离线也能准时收到）</p>
                   </div>
                   <span className={`wechat-badge ${briefingConfig.enabled ? 'scheduled' : 'cancelled'}`} style={{ marginBottom: 0 }}>
                     {briefingConfig.enabled ? `已开启 · 每日 ${briefingConfig.time}` : '未开启定时发送'}
@@ -1095,7 +1095,7 @@ function App() {
                     disabled={briefingLoading}
                     onClick={() => handleRunBriefingNow(true)}
                   >
-                    📤 立即试发到微信
+                    📤 立即试发（微信 + Bark）
                   </button>
                 </div>
 
@@ -1267,11 +1267,17 @@ function App() {
 
               <div className="settings-card">
                 <h3>云端定时提醒渠道</h3>
-                <p className="settings-desc">ActiDuo 云端延时调度已启用，本地关闭后到点依然准时送达。</p>
+                <p className="settings-desc">ActiDuo 云端延时调度已启用，支持微信 + Bark（iOS 原生推送）双通道同步触达，本地关闭后到点依然准时送达。</p>
                 <div className="settings-kv">
                   <span>微信定时提醒</span>
                   <span className={`wechat-badge ${reminderConfig.wechatConfigured ? 'scheduled' : 'pending-config'}`} style={{ marginBottom: 0 }}>
                     {reminderConfig.wechatConfigured ? '已就绪' : '待配置密钥'}
+                  </span>
+                </div>
+                <div className="settings-kv">
+                  <span>Bark 苹果推送（永不休眠）</span>
+                  <span className={`wechat-badge ${reminderConfig.barkConfigured ? 'scheduled' : 'pending-config'}`} style={{ marginBottom: 0 }}>
+                    {reminderConfig.barkConfigured ? '已就绪 · 双通道同步' : '未配置 BARK_URL'}
                   </span>
                 </div>
                 <div className="settings-kv">
@@ -1300,7 +1306,7 @@ function App() {
                     <span className="home-hero-badge">ActiDuo · 智能任务与云端提醒</span>
                     <h2>告诉我你要做什么，ActiDuo 自动排期并预约提醒</h2>
                     <p>
-                      直接在下方输入自然语言（包含截止时间、微信提醒时间或备注），ActiDuo AI 会自动解析并同步到看板；看板页则保留纯粹的手动精细控制。
+                      直接在下方输入自然语言（包含截止时间、提醒时间或备注），ActiDuo AI 会自动解析并同步到看板与云端双通道提醒（微信 + Bark）；看板页则保留纯粹的手动精细控制。
                     </p>
                   </div>
                   <button
