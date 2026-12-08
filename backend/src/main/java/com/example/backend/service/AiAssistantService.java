@@ -39,7 +39,7 @@ public class AiAssistantService {
     @Value("${ai.base-url:https://api.siliconflow.cn/v1/chat/completions}")
     private String baseUrl;
 
-    @Value("${ai.model:Qwen/Qwen3.8-27B}")
+    @Value("${ai.model:deepseek-ai/DeepSeek-V4.1-Flash}")
     private String model;
 
     public boolean isConfigured() {

@@ -12,7 +12,7 @@
  * - UPSTASH_REDIS_REST_TOKEN= 你的 Upstash Redis REST Token
  * - AI_API_KEY              = 你的硅基流动 API Key（用于云端生成每日早报）
  * - AI_BASE_URL             = https://api.siliconflow.cn/v1/chat/completions
- * - AI_MODEL                = Qwen/Qwen3.8-27B
+ * - AI_MODEL                = deepseek-ai/DeepSeek-V4.1-Flash
  * - BARK_URL                = (可选) 你的 Bark 推送地址，如 https://api.day.app/你的Key
  * - BARK_ICON               = (可选) 推送弹窗图标 URL，如 https://你的前端域名/actiduo-icon.png
  */
@@ -207,7 +207,7 @@ async function handleDailyBriefing(request, env) {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            model: env.AI_MODEL || 'Qwen/Qwen3.8-27B',
+            model: env.AI_MODEL || 'deepseek-ai/DeepSeek-V4.1-Flash',
             temperature: 0.4,
             messages: [
               {
