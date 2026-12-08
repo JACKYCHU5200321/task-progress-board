@@ -35,10 +35,10 @@ public class AiAssistantService {
     @Value("${ai.api-key:}")
     private String apiKey;
 
-    @Value("${ai.base-url:https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions}")
+    @Value("${ai.base-url:https://api.siliconflow.cn/v1/chat/completions}")
     private String baseUrl;
 
-    @Value("${ai.model:qwen3.8-flash}")
+    @Value("${ai.model:Qwen/Qwen3.8-27B}")
     private String model;
 
     public boolean isConfigured() {
@@ -237,9 +237,10 @@ public class AiAssistantService {
             throw new RuntimeException("AI 未返回有效内容");
         }
         Map<String, Object> message = (Map<String, Object>) choices.get(0).get("message");
-        return message != null && message.get("content") != null
+        String content = message != null && message.get("content") != null
                 ? message.get("content").toString()
                 : "";
+        return content.replaceAll("(?s)<think>.*?</think>\\s*", "").trim();
     }
 
     private String stripCodeFences(String raw) {

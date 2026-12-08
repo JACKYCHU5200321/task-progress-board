@@ -2116,3 +2116,169 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- Mobile Responsive Polish (<= 640px) ---------- */
+@media (max-width: 640px) {
+  .app-shell-wrap {
+    padding: 10px 12px 36px;
+    gap: 14px;
+  }
+
+  .top-navbar {
+    top: 8px;
+    padding: 8px 10px;
+    gap: 8px;
+    border-radius: 15px;
+    justify-content: space-between;
+  }
+
+  .top-nav-tabs {
+    order: 3;
+    width: 100%;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .top-nav-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .top-nav-tab {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 6px 11px;
+    font-size: 12.5px;
+  }
+
+  .radar-status-pill span:last-child {
+    display: none;
+  }
+
+  .radar-status-pill {
+    padding: 8px;
+  }
+
+  .project-pills-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .project-pills-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .project-pill,
+  .new-project-pill-form {
+    flex-shrink: 0;
+  }
+
+  .home-hero {
+    padding: 20px 16px;
+    border-radius: 18px;
+    gap: 14px;
+  }
+
+  .home-hero h2 {
+    font-size: 20px;
+  }
+
+  .home-ai-box {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .home-ai-box svg {
+    display: none;
+  }
+
+  .home-ai-box .primary-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .home-ai-examples {
+    gap: 6px;
+  }
+
+  .bento-card {
+    padding: 12px 14px;
+  }
+
+  .bento-sub {
+    max-width: 190px;
+  }
+
+  .feature-portal-card {
+    padding: 16px;
+    border-radius: 16px;
+  }
+
+  .composer-card {
+    padding: 12px;
+    border-radius: 16px;
+  }
+
+  .composer-top {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .composer-top .primary-btn,
+  .composer-top .project-select {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .kanban-column {
+    min-height: 220px;
+    padding: 12px;
+    border-radius: 16px;
+  }
+
+  .timeline-section {
+    padding: 12px;
+    border-radius: 16px;
+  }
+
+  .timeline-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .timeline-row-right {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .spotlight-modal {
+    padding: 18px 16px;
+    border-radius: 20px;
+  }
+
+  .modal-grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .dtp-popover {
+    width: min(300px, calc(100vw - 32px));
+  }
+
+  .briefing-card {
+    padding: 16px;
+  }
+
+  .toast-pill {
+    left: 16px;
+    right: 16px;
+    bottom: 16px;
+    justify-content: center;
+  }
+}

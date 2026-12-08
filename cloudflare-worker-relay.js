@@ -10,9 +10,9 @@
  * - QSTASH_TOKEN            = 你的 QSTASH_TOKEN
  * - UPSTASH_REDIS_REST_URL  = 你的 Upstash Redis REST URL
  * - UPSTASH_REDIS_REST_TOKEN= 你的 Upstash Redis REST Token
- * - AI_API_KEY              = 你的 QwenCloud API Key（用于云端生成每日早报）
- * - AI_BASE_URL             = https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions
- * - AI_MODEL                = qwen3.8-flash
+ * - AI_API_KEY              = 你的硅基流动 API Key（用于云端生成每日早报）
+ * - AI_BASE_URL             = https://api.siliconflow.cn/v1/chat/completions
+ * - AI_MODEL                = Qwen/Qwen3.8-27B
  */
 export default {
   async fetch(request, env) {
@@ -133,7 +133,7 @@ async function handleDailyBriefing(request, env) {
 
     if (env.AI_API_KEY) {
       try {
-        const aiUrl = env.AI_BASE_URL || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions';
+        const aiUrl = env.AI_BASE_URL || 'https://api.siliconflow.cn/v1/chat/completions';
         const aiRes = await fetch(aiUrl, {
           method: 'POST',
           headers: {
@@ -141,7 +141,7 @@ async function handleDailyBriefing(request, env) {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            model: env.AI_MODEL || 'qwen3.8-flash',
+            model: env.AI_MODEL || 'Qwen/Qwen3.8-27B',
             temperature: 0.4,
             messages: [
               {
@@ -154,7 +154,8 @@ async function handleDailyBriefing(request, env) {
         });
         if (aiRes.ok) {
           const aiJson = await aiRes.json();
-          const generated = aiJson?.choices?.[0]?.message?.content?.trim();
+          const rawGenerated = aiJson?.choices?.[0]?.message?.content || '';
+          const generated = rawGenerated.replace(/<think>[\s\S]*?<\/think>\s*/g, '').trim();
           briefingText = generated || fallbackMsg;
         } else {
           briefingText = fallbackMsg;
