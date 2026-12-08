@@ -15,5 +15,6 @@ FROM eclipse-temurin:25-jre
 WORKDIR /app
 COPY --from=build /app/target/*.jar app.jar
 
+ENV TZ=Asia/Shanghai
 EXPOSE 8080
-ENTRYPOINT ["java", "-Xmx384m", "-XX:+UseSerialGC", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-Duser.timezone=Asia/Shanghai", "-Xmx384m", "-XX:+UseSerialGC", "-jar", "app.jar"]

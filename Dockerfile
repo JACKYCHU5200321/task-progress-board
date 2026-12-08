@@ -17,6 +17,7 @@ WORKDIR /app
 COPY --from=build /build/target/*.jar app.jar
 RUN chmod 755 /app && chmod 644 /app/app.jar
 
+ENV TZ=Asia/Shanghai
 ENV PORT=7860
 EXPOSE 7860
-ENTRYPOINT ["java", "-Xmx512m", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-Duser.timezone=Asia/Shanghai", "-Xmx512m", "-jar", "/app/app.jar"]

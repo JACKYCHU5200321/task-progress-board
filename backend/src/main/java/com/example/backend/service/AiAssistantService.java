@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -60,7 +61,7 @@ public class AiAssistantService {
             throw new IllegalStateException("未配置 ai.api-key");
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
         String projectListText = projects.stream()
                 .map(p -> p.getId() + ":" + p.getName())
                 .collect(Collectors.joining(", "));
@@ -162,7 +163,7 @@ public class AiAssistantService {
      * @return 适合微信阅读的纯文本早报内容
      */
     public String generateDailyBriefing(List<Task> activeTasks) {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
         if (activeTasks == null || activeTasks.isEmpty()) {
             return "☀️ 早安！今天暂无待办任务，祝你拥有轻松高效的一天！";
         }

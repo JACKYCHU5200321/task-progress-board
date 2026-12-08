@@ -145,8 +145,8 @@ public class WechatReminderService {
             return;
         }
 
-        // 转为 Unix 秒级时间戳，早于当前时间则标记为已过期
-        long epochSeconds = remindTime.atZone(ZoneId.systemDefault()).toEpochSecond();
+        // 转为北京时间（Asia/Shanghai）对应的 Unix 秒级时间戳，避免云端容器 UTC 时区导致提醒晚 8 小时
+        long epochSeconds = remindTime.atZone(ZoneId.of("Asia/Shanghai")).toEpochSecond();
         long nowSeconds = System.currentTimeMillis() / 1000;
         if (epochSeconds <= nowSeconds) {
             task.setWechatRemindStatus("PAST_TIME");

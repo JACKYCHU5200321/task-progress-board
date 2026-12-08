@@ -17,6 +17,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -123,7 +124,7 @@ public class DailyBriefingService {
 
             String snapshotJson = String.format(
                     "{\"updatedAt\":\"%s\",\"tasks\":%s}",
-                    LocalDateTime.now().toString(),
+                    LocalDateTime.now(ZoneId.of("Asia/Shanghai")).toString(),
                     itemsJson
             );
             redisSet(SNAPSHOT_KEY, snapshotJson);
