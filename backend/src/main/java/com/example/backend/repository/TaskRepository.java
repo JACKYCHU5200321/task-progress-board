@@ -14,4 +14,10 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
     // 会生成 SQL：SELECT * FROM task WHERE project_id = ?
     // （不能写 findByProjectId，因为 Task 里有个 getProjectId() 方法，会引发歧义）
     List<Task> findByProject_Id(Long projectId);
+
+    // 统计同一分钟内已预约的云端微信提醒数量，用于自动错峰防限流
+    long countByWechatRemindAtAndWechatRemindStatus(String wechatRemindAt, String wechatRemindStatus);
+
+    // 查询指定提醒状态的任务（用于远期排期自动入云）
+    List<Task> findByWechatRemindStatus(String wechatRemindStatus);
 }

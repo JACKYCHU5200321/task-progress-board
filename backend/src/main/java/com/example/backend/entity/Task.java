@@ -16,11 +16,36 @@ public class Task {
 
     private String title;   // 任务标题
 
+    @Column(length = 2000)
+    private String description; // 任务备注详情
+
     private String status;  // 任务状态：TODO / IN_PROGRESS / DONE
 
     // 截止时间（存成字符串 "yyyy-MM-dd'T'HH:mm"，与前端 datetime-local 输入格式一致）
     // 这里用 String 是为了简单，日期计算都放在前端做；进阶时可以换成 LocalDateTime
     private String dueDate;
+
+    // 微信定时提醒时间（"yyyy-MM-dd'T'HH:mm"）
+    private String wechatRemindAt;
+
+    // 云端调度任务 ID（Upstash QStash 返回的 messageId，用于取消或更新预约）
+    private String wechatScheduleId;
+
+    /**
+     * 微信提醒状态枚举值：
+     * - NONE: 未设置提醒
+     * - SCHEDULED: 已成功提交至 QStash 云端队列（含直接投递与 Cloudflare Worker 接力）
+     * - QUEUED_LOCAL: 超过 7 天且未配置接力网关，暂存本地等待进入 7 天窗口
+     * - CANCELLED: 任务已完成或被删除，已撤回预约
+     * - CONFIG_MISSING: 尚未配置 QStash / 微信推送密钥
+     * - PAST_TIME: 设定的提醒时间早于当前时间
+     * - FAILED: 调度接口请求失败
+     */
+    private String wechatRemindStatus = "NONE";
+
+    // 预留：邮件定时提醒时间与调度 ID（后续接入 Resend 时可独立按不同时间点发送）
+    private String emailRemindAt;
+    private String emailScheduleId;
 
     // 多对一：多个任务属于同一个项目
     // project_id 就是数据库里的外键列
@@ -55,6 +80,14 @@ public class Task {
         this.title = title;
     }
 
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
     public String getStatus() {
         return status;
     }
@@ -69,6 +102,46 @@ public class Task {
 
     public void setDueDate(String dueDate) {
         this.dueDate = dueDate;
+    }
+
+    public String getWechatRemindAt() {
+        return wechatRemindAt;
+    }
+
+    public void setWechatRemindAt(String wechatRemindAt) {
+        this.wechatRemindAt = wechatRemindAt;
+    }
+
+    public String getWechatScheduleId() {
+        return wechatScheduleId;
+    }
+
+    public void setWechatScheduleId(String wechatScheduleId) {
+        this.wechatScheduleId = wechatScheduleId;
+    }
+
+    public String getWechatRemindStatus() {
+        return wechatRemindStatus;
+    }
+
+    public void setWechatRemindStatus(String wechatRemindStatus) {
+        this.wechatRemindStatus = wechatRemindStatus;
+    }
+
+    public String getEmailRemindAt() {
+        return emailRemindAt;
+    }
+
+    public void setEmailRemindAt(String emailRemindAt) {
+        this.emailRemindAt = emailRemindAt;
+    }
+
+    public String getEmailScheduleId() {
+        return emailScheduleId;
+    }
+
+    public void setEmailScheduleId(String emailScheduleId) {
+        this.emailScheduleId = emailScheduleId;
     }
 
     public Project getProject() {

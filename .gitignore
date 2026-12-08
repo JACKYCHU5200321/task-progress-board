@@ -12,3 +12,8 @@
 .idea/
 .vscode/
 .DS_Store
+
+# 本地敏感密鑰配置（禁止提交到 GitHub）
+**/application-local.properties
+.env
+.env.*

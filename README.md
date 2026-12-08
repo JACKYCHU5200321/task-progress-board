@@ -1,4 +1,4 @@
-# Task Progress Board
+# ActiDuo
 
 A full-stack kanban-style task management app with a macOS-inspired glassmorphism UI. Organize work across multiple projects, track deadlines with smart overdue alerts, and move tasks through **To Do → In Progress → Done** — all backed by a persistent database.
 
