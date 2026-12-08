@@ -191,15 +191,20 @@ public class AiAssistantService {
                 })
                 .toList();
 
+        String[] cnWeekdays = {"", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期天"};
         for (Task t : sorted) {
             String proj = t.getProject() != null ? t.getProject().getName() : "未分类";
             String desc = (t.getDescription() != null && !t.getDescription().isBlank())
                     ? "（备注：" + t.getDescription().trim() + "）" : "";
             LocalDateTime due = null;
+            String dueWithWeekday = null;
             if (t.getDueDate() != null && !t.getDueDate().isBlank()) {
                 try {
                     due = LocalDateTime.parse(t.getDueDate(), FMT);
+                    String wd = cnWeekdays[due.getDayOfWeek().getValue()];
+                    dueWithWeekday = due.format(DateTimeFormatter.ofPattern("yyyy-MM-dd")) + " " + wd + " " + due.format(DateTimeFormatter.ofPattern("HH:mm"));
                 } catch (Exception ignored) {
+                    dueWithWeekday = t.getDueDate().replace('T', ' ');
                 }
             }
 
@@ -208,19 +213,19 @@ public class AiAssistantService {
                 String overdueTag = overdueHours >= 24
                         ? "已逾期" + (overdueHours / 24) + "天"
                         : "已逾期" + overdueHours + "小时";
-                overdueLines.add(String.format("• [%s] %s（截止 %s，%s）%s",
-                        proj, t.getTitle(), t.getDueDate().replace('T', ' '), overdueTag, desc));
+                overdueLines.add(String.format("• %s（截止 %s，%s）[项目:%s]%s",
+                        t.getTitle(), dueWithWeekday, overdueTag, proj, desc));
             } else if ("IN_PROGRESS".equalsIgnoreCase(t.getStatus())) {
-                String dueTag = t.getDueDate() != null ? "，截止 " + t.getDueDate().replace('T', ' ') : "";
-                inProgressLines.add(String.format("• [%s] %s%s%s", proj, t.getTitle(), dueTag, desc));
+                String dueTag = dueWithWeekday != null ? "（截止 " + dueWithWeekday + "）" : "";
+                inProgressLines.add(String.format("• %s%s[项目:%s]%s", t.getTitle(), dueTag, proj, desc));
             } else if (due != null && !due.isAfter(sevenDaysLater)) {
                 long daysLeft = Duration.between(now.toLocalDate().atStartOfDay(), due.toLocalDate().atStartOfDay()).toDays();
                 String leftTag = daysLeft <= 0 ? "今天到期" : (daysLeft == 1 ? "明天到期" : daysLeft + "天后到期");
-                soonLines.add(String.format("• [%s] %s（截止 %s，%s）%s",
-                        proj, t.getTitle(), t.getDueDate().replace('T', ' '), leftTag, desc));
+                soonLines.add(String.format("• %s（截止 %s，%s）[项目:%s]%s",
+                        t.getTitle(), dueWithWeekday, leftTag, proj, desc));
             } else {
-                String dueTag = t.getDueDate() != null ? "（截止 " + t.getDueDate().replace('T', ' ') + "）" : "（无截止时间）";
-                laterLines.add(String.format("• [%s] %s%s%s", proj, t.getTitle(), dueTag, desc));
+                String dueTag = dueWithWeekday != null ? "（截止 " + dueWithWeekday + "）" : "（无截止时间）";
+                laterLines.add(String.format("• %s%s[项目:%s]%s", t.getTitle(), dueTag, proj, desc));
             }
         }
 
@@ -231,21 +236,34 @@ public class AiAssistantService {
         }
         structured.append("\n【已逾期任务（共").append(overdueLines.size()).append("项）】\n")
                 .append(overdueLines.isEmpty() ? "无\n" : String.join("\n", overdueLines) + "\n");
-        structured.append("\n【正在进行中（共").append(inProgressLines.size()).append("项）】\n")
+        structured.append("\n【进行中（共").append(inProgressLines.size()).append("项）】\n")
                 .append(inProgressLines.isEmpty() ? "无\n" : String.join("\n", inProgressLines) + "\n");
-        structured.append("\n【7天内即将到期（共").append(soonLines.size()).append("项）】\n")
+        structured.append("\n【7天内到期（共").append(soonLines.size()).append("项）】\n")
                 .append(soonLines.isEmpty() ? "无\n" : String.join("\n", soonLines) + "\n");
         structured.append("\n【远期与其他待办（共").append(laterLines.size()).append("项）】\n")
                 .append(laterLines.isEmpty() ? "无\n" : String.join("\n", laterLines) + "\n");
 
         String systemPrompt = """
-                你是 ActiDuo 贴心私人生活与工作管家。请根据已分类好的时间、天气和任务清单，写一份温暖、清晰、像真人管家一样的「每日早安简报」：
-                1. 开头：温暖早安问候；若提供了天气信息，顺带给一句贴心的穿衣/带伞小提醒；
-                2. 重点提醒「⚠️ 已逾期」：如果有已逾期任务，必须明确指出它“已经过期了”，提醒用户尽快收尾、改期或清理，绝对不要把已逾期说成“最近期”；
-                3. 梳理「🔥 正在进行中」与「⏳ 近期即将到期」：按清晰小节列出，保留带年份的截止时间（如 2026-12-08 18:00），同一项目合并表达、不要写“提醒时间”；
-                4. 远期任务一两句轻轻带过即可；
-                5. 结尾：给出 2 句具体可落地的「💡 管家今日建议」（先做什么、再做什么）。
-                要求：纯文本排版（可用少量 emoji 和 • 分条，不要用 markdown 的 ** 或 #），适合手机微信阅读，字数控制在 260~360 字。
+                你是 ActiDuo 贴心私人生活与工作管家。请严格按照以下紧凑、清爽的排版模板生成「每日早安简报」（不要输出标题行，直接从问候开始）：
+
+                🌤️ 早安问候语（1句温暖简短的话）
+                天气播报与穿衣/带伞小提醒（紧接在问候语下一行，中间不要空行；若无天气信息则省略此行）
+
+                ⚠️ 已逾期：暂无（若有逾期任务则换行用 • 列出，必须明确标出已逾期，绝不要说成“最近期”；若无则直接写“暂无”，不要加多余废话）
+                🔥 进行中：暂无（若有则换行用 • 列出；若无直接写“暂无”，与上一行之间不要空行）
+                ⏳ 7天内到期：暂无（若有则换行用 • 列出；若无直接写“暂无”，与上一行之间不要空行）
+                🌱 远期与其他待办：
+                • 任务标题（截止 YYYY-MM-DD 星期X HH:mm）
+
+                💡 管家今日建议：
+                1. 具体可执行建议1（可结合天气或任务备注给出贴心建议）
+                2. 具体可执行建议2
+
+                严格排版要求：
+                - 任务列表里的每一条保持极简格式：`• 任务标题（截止 YYYY-MM-DD 星期X HH:mm）`（逾期项可加 `，已逾期X天`），不要把备注和项目名堆砌在任务条目后面，也不要写“提醒时间”；
+                - 日期必须原样保留输入里提供的“YYYY-MM-DD 星期X HH:mm”（带年份与星期几）；
+                - 四个状态栏（⚠️ / 🔥 / ⏳ / 🌱）之间**不要插入空行**，整体紧凑清晰；仅在天气段之后、以及 💡 管家今日建议 之前各空 1 行；
+                - 纯文本输出，禁止使用 markdown 的 ** 或 #，字数控制在 220~320 字。
                 """;
 
         return callChatCompletion(systemPrompt, structured.toString()).trim();

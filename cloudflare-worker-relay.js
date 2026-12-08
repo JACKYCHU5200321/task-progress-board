@@ -152,24 +152,32 @@ async function handleDailyBriefing(request, env) {
     const laterLines = [];
     const sevenDaysMs = 7 * 24 * 3600 * 1000;
 
+    const cnWeekdays = ['星期天', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
     for (const t of sortedTasks) {
       const proj = t.project || '未分类';
       const desc = t.description ? `（备注：${t.description}）` : '';
-      const dueStr = t.dueDate ? t.dueDate.replace('T', ' ') : '';
       const dueMs = t.dueDate ? Date.parse(`${t.dueDate}:00Z`) : null;
+      let dueStr = '';
+      if (t.dueDate && dueMs) {
+        const dObj = new Date(dueMs);
+        const [dPart, tPart] = t.dueDate.split('T');
+        dueStr = `${dPart} ${cnWeekdays[dObj.getUTCDay()]} ${tPart || ''}`.trim();
+      } else if (t.dueDate) {
+        dueStr = t.dueDate.replace('T', ' ');
+      }
 
       if (dueMs && dueMs < shanghaiNowMs) {
         const overdueHours = Math.max(1, Math.floor((shanghaiNowMs - dueMs) / 3600000));
         const tag = overdueHours >= 24 ? `已逾期${Math.floor(overdueHours / 24)}天` : `已逾期${overdueHours}小时`;
-        overdueLines.push(`• [${proj}] ${t.title}（截止 ${dueStr}，${tag}）${desc}`);
+        overdueLines.push(`• ${t.title}（截止 ${dueStr}，${tag}）[项目:${proj}]${desc}`);
       } else if (t.status === 'IN_PROGRESS') {
-        inProgressLines.push(`• [${proj}] ${t.title}${dueStr ? `，截止 ${dueStr}` : ''}${desc}`);
+        inProgressLines.push(`• ${t.title}${dueStr ? `（截止 ${dueStr}）` : ''}[项目:${proj}]${desc}`);
       } else if (dueMs && dueMs - shanghaiNowMs <= sevenDaysMs) {
         const daysLeft = Math.floor((dueMs - shanghaiNowMs) / (24 * 3600 * 1000));
         const leftTag = daysLeft <= 0 ? '今天到期' : daysLeft === 1 ? '明天到期' : `${daysLeft}天后到期`;
-        soonLines.push(`• [${proj}] ${t.title}（截止 ${dueStr}，${leftTag}）${desc}`);
+        soonLines.push(`• ${t.title}（截止 ${dueStr}，${leftTag}）[项目:${proj}]${desc}`);
       } else {
-        laterLines.push(`• [${proj}] ${t.title}${dueStr ? `（截止 ${dueStr}）` : '（无截止）'}${desc}`);
+        laterLines.push(`• ${t.title}${dueStr ? `（截止 ${dueStr}）` : '（无截止时间）'}[项目:${proj}]${desc}`);
       }
     }
 
@@ -177,23 +185,25 @@ async function handleDailyBriefing(request, env) {
       `当前北京时间：${todayLabel}`,
       weatherSummary ? `今日当地天气：${weatherSummary}` : '',
       `\n【已逾期任务（共${overdueLines.length}项）】\n${overdueLines.length ? overdueLines.join('\n') : '无'}`,
-      `\n【正在进行中（共${inProgressLines.length}项）】\n${inProgressLines.length ? inProgressLines.join('\n') : '无'}`,
-      `\n【7天内即将到期（共${soonLines.length}项）】\n${soonLines.length ? soonLines.join('\n') : '无'}`,
+      `\n【进行中（共${inProgressLines.length}项）】\n${inProgressLines.length ? inProgressLines.join('\n') : '无'}`,
+      `\n【7天内到期（共${soonLines.length}项）】\n${soonLines.length ? soonLines.join('\n') : '无'}`,
       `\n【远期与其他待办（共${laterLines.length}项）】\n${laterLines.length ? laterLines.join('\n') : '无'}`,
     ]
       .filter(Boolean)
       .join('\n');
 
-    const fallbackParts = [`☀️ 早安！今天是 ${todayLabel}`];
-    if (weatherSummary) fallbackParts.push(`🌤 今日天气：${weatherSummary}`);
-    if (overdueLines.length) fallbackParts.push(`\n⚠️ 已逾期（请优先处理或确认）：\n${overdueLines.join('\n')}`);
-    if (inProgressLines.length) fallbackParts.push(`\n🔥 正在进行中：\n${inProgressLines.join('\n')}`);
-    if (soonLines.length) fallbackParts.push(`\n⏳ 7天内即将到期：\n${soonLines.join('\n')}`);
-    if (laterLines.length) fallbackParts.push(`\n📌 远期排期（共 ${laterLines.length} 项）`);
+    const cleanBullet = (line) => line.replace(/\[项目:[^\]]+\]/g, '').replace(/（备注：[^）]+）/g, '');
+    const fallbackParts = [`🌤️ 早安！今天是 ${todayLabel}`];
+    if (weatherSummary) fallbackParts.push(`今日天气：${weatherSummary}`);
+    fallbackParts.push('');
+    fallbackParts.push(`⚠️ 已逾期：${overdueLines.length ? '\n' + overdueLines.map(cleanBullet).join('\n') : '暂无'}`);
+    fallbackParts.push(`🔥 进行中：${inProgressLines.length ? '\n' + inProgressLines.map(cleanBullet).join('\n') : '暂无'}`);
+    fallbackParts.push(`⏳ 7天内到期：${soonLines.length ? '\n' + soonLines.map(cleanBullet).join('\n') : '暂无'}`);
+    fallbackParts.push(`🌱 远期与其他待办：${laterLines.length ? '\n' + laterLines.map(cleanBullet).join('\n') : '暂无'}`);
     fallbackParts.push(
       overdueLines.length
-        ? '\n💡 管家小建议：今天先优先收尾或清理已逾期事项，再稳步推进进行中的任务哦！'
-        : '\n💡 管家小建议：今天没有逾期压力，按节奏推进进行中和近期任务就好！'
+        ? '\n💡 管家今日建议：\n1. 今天优先收尾或清理已逾期事项。\n2. 再稳步推进进行中与近期任务。'
+        : '\n💡 管家今日建议：\n1. 今天没有逾期压力，按节奏推进手头事项就好。\n2. 提前留意近期和远期重要节点。'
     );
     const fallbackMsg = fallbackParts.join('\n');
 
@@ -213,7 +223,7 @@ async function handleDailyBriefing(request, env) {
               {
                 role: 'system',
                 content:
-                  '你是 ActiDuo 贴心私人生活与工作管家。请根据已分类好的时间、天气和任务清单，写一份温暖、清晰、像真人管家一样的「每日早安简报」：1. 开头温暖问候，若有天气信息则附一句穿衣/带伞小提醒；2. 若有「已逾期」任务，必须明确指出它“已经过期了”，提醒尽快补救或确认清理，绝对不要说成“最近期”；3. 梳理「正在进行中」与「7天内即将到期」，保留带年份的截止时间（如 2026-12-08 18:00），不要写提醒时间；4. 远期任务一两句带过；5. 结尾给 2 句具体可落地的「💡 管家今日建议」。纯文本排版（可用少量 emoji 和 • 分条，不要用**或#），适合手机微信阅读，260~360字。',
+                  '你是 ActiDuo 贴心私人生活与工作管家。请严格按以下紧凑清爽模板生成「每日早安简报」（不要输出标题行，直接从问候开始）：\n\n🌤️ 早安问候语（1句温暖简短的话）\n天气播报与穿衣/带伞小提醒（紧接在问候语下一行，中间不要空行；若无天气信息则省略）\n\n⚠️ 已逾期：暂无（若有逾期任务则换行用 • 列出并明确标出已逾期，绝不要说成“最近期”；若无直接写“暂无”，不要加多余废话）\n🔥 进行中：暂无（若有则换行用 • 列出；若无直接写“暂无”，与上一行之间不要空行）\n⏳ 7天内到期：暂无（若有则换行用 • 列出；若无直接写“暂无”，与上一行之间不要空行）\n🌱 远期与其他待办：\n• 任务标题（截止 YYYY-MM-DD 星期X HH:mm）\n\n💡 管家今日建议：\n1. 具体可执行建议1（可结合天气或任务备注）\n2. 具体可执行建议2\n\n严格排版要求：任务列表每条保持极简格式 `• 任务标题（截止 YYYY-MM-DD 星期X HH:mm）`（逾期可加 `，已逾期X天`），不要把备注和项目名堆砌在条目后面，不要写“提醒时间”；日期原样保留输入里的“YYYY-MM-DD 星期X HH:mm”；四个状态栏（⚠️/🔥/⏳/🌱）之间不要空行，仅在天气段之后和 💡 管家今日建议 之前各空1行；纯文本禁用 ** 或 #，220~320字。',
               },
               { role: 'user', content: structured },
             ],
