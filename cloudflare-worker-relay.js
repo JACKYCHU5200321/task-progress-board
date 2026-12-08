@@ -235,48 +235,61 @@ async function handleDailyBriefing(request, env) {
     }
   }
 
+  const title = '☀️ ActiDuo 今日管家早报';
   const targetUrl = reqBody.targetUrl || 'https://www.pushplus.plus/send';
   const wechatProvider = reqBody.wechatProvider || 'pushplus';
   const wechatChannel = reqBody.wechatChannel || 'clawbot';
   const wechatToken = reqBody.wechatToken || env.WECHAT_TOKEN || '';
 
-  if (!wechatToken) {
-    return new Response('Missing wechatToken', { status: 400 });
-  }
+  let pushOk = false;
+  let pushText = 'skipped';
+  let pushStatus = 200;
 
-  const pushPayload =
-    wechatProvider === 'serverchan'
-      ? { title: '☀️ ActiDuo 今日管家早报', desp: briefingText }
-      : {
-          token: wechatToken,
-          title: '☀️ ActiDuo 今日管家早报',
-          content: wechatChannel === 'wechat' ? briefingText.replace(/\n/g, '<br/>') : briefingText,
-          channel: wechatChannel,
-          template: wechatChannel === 'wechat' ? 'html' : 'txt',
-        };
+  if (wechatToken) {
+    const pushPayload =
+      wechatProvider === 'serverchan'
+        ? { title, desp: briefingText }
+        : {
+            token: wechatToken,
+            title,
+            content: wechatChannel === 'wechat' ? briefingText.replace(/\n/g, '<br/>') : briefingText,
+            channel: wechatChannel,
+            template: wechatChannel === 'wechat' ? 'html' : 'txt',
+          };
 
-  let pushRes = await fetch(targetUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(pushPayload),
-  });
-  let pushText = await pushRes.text();
-
-  // 若恰好与同秒其他推送撞车触发频控（429 或 PushPlus 999），等待 5 秒后自动重试一次
-  if (pushRes.status === 429 || pushText.includes('"code":999')) {
-    await new Promise((r) => setTimeout(r, 5000));
-    pushRes = await fetch(targetUrl, {
+    let pushRes = await fetch(targetUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(pushPayload),
     });
+    pushStatus = pushRes.status;
     pushText = await pushRes.text();
+
+    // 若恰好与同秒其他推送撞车触发频控（429 或 PushPlus 999），等待 5 秒后自动重试一次
+    if (pushStatus === 429 || pushText.includes('"code":999')) {
+      await new Promise((r) => setTimeout(r, 5000));
+      pushRes = await fetch(targetUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(pushPayload),
+      });
+      pushStatus = pushRes.status;
+      pushText = await pushRes.text();
+    }
+    pushOk = pushStatus >= 200 && pushStatus < 300;
   }
 
   // 同时推送到 Bark（若已配置 BARK_URL）
-  await sendBark(env, title, briefingText, reqBody.barkUrl, reqBody.barkIcon);
+  const barkRes = await sendBark(env, title, briefingText, reqBody.barkUrl, reqBody.barkIcon);
+  const barkOk = Boolean(barkRes && barkRes.status >= 200 && barkRes.status < 300);
 
-  return new Response(pushText, { status: pushRes.status });
+  if (!wechatToken && !barkRes) {
+    return new Response('Missing wechatToken and BARK_URL', { status: 400 });
+  }
+
+  // 只要任一通道发送成功就返回 200，避免 QStash 误判失败而重复重试导致微信连发多条
+  const finalStatus = pushOk || barkOk ? 200 : pushStatus;
+  return new Response(`wechat:${pushText} | bark:${barkRes ? barkRes.status : 'skipped'}`, { status: finalStatus });
 }
 
 /**
