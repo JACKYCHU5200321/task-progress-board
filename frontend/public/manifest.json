@@ -1,0 +1,22 @@
+{
+  "name": "ActiDuo",
+  "short_name": "ActiDuo",
+  "description": "ActiDuo — 智能任务与云端提醒",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111311",
+  "theme_color": "#111311",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/actiduo-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

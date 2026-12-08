@@ -13,6 +13,8 @@
  * - AI_API_KEY              = 你的硅基流动 API Key（用于云端生成每日早报）
  * - AI_BASE_URL             = https://api.siliconflow.cn/v1/chat/completions
  * - AI_MODEL                = Qwen/Qwen3.8-27B
+ * - BARK_URL                = (可选) 你的 Bark 推送地址，如 https://api.day.app/你的Key
+ * - BARK_ICON               = (可选) 推送弹窗图标 URL，如 https://你的前端域名/actiduo-icon.png
  */
 export default {
   async fetch(request, env) {
@@ -28,7 +30,7 @@ export default {
     }
 
     const body = await request.json();
-    const { taskId, version, targetEpoch, targetUrl, payload } = body;
+    const { taskId, version, targetEpoch, targetUrl, payload, barkTitle, barkBody, barkUrl, barkIcon } = body;
 
     // 0. 核对 Upstash Redis 中的任务提醒版本号（若已配置 Redis）
     if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN && taskId && version) {
@@ -47,13 +49,35 @@ export default {
     const nowSec = Math.floor(Date.now() / 1000);
     const remaining = targetEpoch - nowSec;
 
-    // 1. 已经到点（允许 30 秒误差）：确认有效后直接向微信推送目标发送
+    // 1. 已经到点（允许 30 秒误差）：确认有效后同时向微信（PushPlus）与 Bark 双通道发送
     if (remaining <= 30) {
-      const directRes = await fetch(targetUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const results = [];
+      let status = 200;
+
+      if (targetUrl && payload) {
+        const directRes = await fetch(targetUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        status = directRes.status;
+        results.push(`wechat:${directRes.status}:${await directRes.text()}`);
+      }
+
+      const fallbackTitle = barkTitle || payload?.title || 'ActiDuo 任务提醒';
+      const fallbackBody =
+        barkBody ||
+        String(payload?.content || payload?.desp || '')
+          .replace(/<br\s*\/?>/gi, '\n')
+          .replace(/<\/p>\s*<p>/gi, '\n')
+          .replace(/<[^>]+>/g, '')
+          .trim();
+      const barkRes = await sendBark(env, fallbackTitle, fallbackBody, barkUrl, barkIcon);
+      if (barkRes) {
+        results.push(`bark:${barkRes.status}`);
+        if (!targetUrl) status = barkRes.status;
+      }
+
       if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN && taskId) {
         const redisBase = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
         await fetch(`${redisBase}/del/actiduo:remind:${taskId}`, {
@@ -61,7 +85,7 @@ export default {
           headers: { Authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` },
         });
       }
-      return new Response(await directRes.text(), { status: directRes.status });
+      return new Response(results.join(' | ') || 'ok', { status });
     }
 
     const qstashBase = (env.QSTASH_URL || 'https://qstash.upstash.io').replace(/\/$/, '');
@@ -248,7 +272,37 @@ async function handleDailyBriefing(request, env) {
     });
     pushText = await pushRes.text();
   }
+
+  // 同时推送到 Bark（若已配置 BARK_URL）
+  await sendBark(env, title, briefingText, reqBody.barkUrl, reqBody.barkIcon);
+
   return new Response(pushText, { status: pushRes.status });
+}
+
+/**
+ * 通过 Bark 发送 iOS 原生推送（支持自定义 ActiDuo 图标与分组）
+ */
+async function sendBark(env, title, body, fallbackUrl, fallbackIcon) {
+  const url = (env.BARK_URL || fallbackUrl || '').trim().replace(/\/+$/, '');
+  if (!url) return null;
+  const icon = (env.BARK_ICON || fallbackIcon || '').trim();
+  const payload = {
+    title: title || 'ActiDuo 提醒',
+    body: body || '',
+    group: 'ActiDuo',
+  };
+  if (icon) {
+    payload.icon = icon;
+  }
+  try {
+    return await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    return null;
+  }
 }
 
 /**

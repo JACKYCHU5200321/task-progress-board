@@ -883,12 +883,12 @@ function App() {
         {/* 顶部悬浮导航栏 */}
         <header className="top-navbar">
           <div className="brand-logo" onClick={() => navigateTo('home', '/')}>
-            <span className="brand-mark">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="4" width="5" height="16" rx="1.5" />
-                <rect x="10" y="4" width="5" height="11" rx="1.5" />
-                <rect x="17" y="4" width="4" height="14" rx="1.5" />
-              </svg>
+            <span className="brand-mark" style={{ padding: 0, overflow: 'hidden', background: '#111311' }}>
+              <img
+                src="/actiduo-icon.png"
+                alt="ActiDuo"
+                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+              />
             </span>
             <span className="brand-name">ActiDuo</span>
           </div>
