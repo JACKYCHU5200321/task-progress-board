@@ -1,17 +1,25 @@
 :root {
-  --bg-canvas: #eaeef7;
-  --bg-dot: rgba(30, 41, 59, 0.055);
-  --bg-glow-1: rgba(99, 102, 241, 0.18);
-  --bg-glow-2: rgba(16, 185, 129, 0.14);
-  --bg-glow-3: rgba(168, 85, 247, 0.11);
+  --bg-canvas: #dce6f7;
+  --bg-dot: rgba(30, 41, 59, 0.045);
+  --bg-glow-1: rgba(99, 102, 241, 0.34);
+  --bg-glow-2: rgba(16, 185, 129, 0.28);
+  --bg-glow-3: rgba(192, 132, 252, 0.26);
+  --bg-glow-4: rgba(56, 189, 248, 0.24);
 
-  --surface-sidebar: rgba(255, 255, 255, 0.72);
-  --surface-panel: rgba(255, 255, 255, 0.74);
-  --surface-column: rgba(226, 232, 244, 0.56);
-  --surface-card: rgba(255, 255, 255, 0.86);
-  --surface-card-hover: rgba(255, 255, 255, 0.96);
-  --surface-subtle: rgba(241, 245, 249, 0.8);
-  --surface-subtle-hover: rgba(226, 232, 240, 0.85);
+  --surface-sidebar: rgba(255, 255, 255, 0.46);
+  --surface-panel: rgba(255, 255, 255, 0.48);
+  --surface-column: rgba(255, 255, 255, 0.34);
+  --surface-card: rgba(255, 255, 255, 0.56);
+  --surface-card-hover: rgba(255, 255, 255, 0.74);
+  --surface-subtle: rgba(255, 255, 255, 0.42);
+  --surface-subtle-hover: rgba(255, 255, 255, 0.66);
+
+  --glass-border: rgba(255, 255, 255, 0.68);
+  --glass-border-strong: rgba(255, 255, 255, 0.88);
+  --glass-specular: inset 0 1px 0 0 rgba(255, 255, 255, 0.86), inset 0 -1px 0 0 rgba(255, 255, 255, 0.22);
+  --glass-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.06) 48%, rgba(255, 255, 255, 0.22) 100%);
+  --glass-shadow: 0 12px 34px -10px rgba(31, 38, 135, 0.14), 0 2px 10px -2px rgba(15, 23, 42, 0.05);
+  --glass-shadow-hover: 0 18px 42px -10px rgba(31, 38, 135, 0.2), 0 4px 14px -2px rgba(15, 23, 42, 0.07);
 
   --text-primary: #0f172a;
   --text-secondary: #475569;
@@ -44,19 +52,27 @@
 }
 
 [data-theme='dark'] {
-  --bg-canvas: #0b0c10;
-  --bg-dot: rgba(255, 255, 255, 0.045);
-  --bg-glow-1: rgba(99, 102, 241, 0.14);
-  --bg-glow-2: rgba(16, 185, 129, 0.1);
-  --bg-glow-3: rgba(168, 85, 247, 0.08);
+  --bg-canvas: #070912;
+  --bg-dot: rgba(255, 255, 255, 0.04);
+  --bg-glow-1: rgba(99, 102, 241, 0.28);
+  --bg-glow-2: rgba(16, 185, 129, 0.22);
+  --bg-glow-3: rgba(168, 85, 247, 0.22);
+  --bg-glow-4: rgba(14, 165, 233, 0.18);
 
-  --surface-sidebar: rgba(18, 20, 27, 0.88);
-  --surface-panel: rgba(22, 24, 33, 0.9);
-  --surface-column: rgba(19, 21, 29, 0.72);
-  --surface-card: #181a24;
-  --surface-card-hover: #1e212e;
-  --surface-subtle: rgba(255, 255, 255, 0.06);
-  --surface-subtle-hover: rgba(255, 255, 255, 0.11);
+  --surface-sidebar: rgba(20, 24, 38, 0.52);
+  --surface-panel: rgba(22, 27, 42, 0.52);
+  --surface-column: rgba(18, 22, 34, 0.42);
+  --surface-card: rgba(28, 34, 52, 0.56);
+  --surface-card-hover: rgba(38, 46, 70, 0.7);
+  --surface-subtle: rgba(255, 255, 255, 0.07);
+  --surface-subtle-hover: rgba(255, 255, 255, 0.13);
+
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-border-strong: rgba(255, 255, 255, 0.24);
+  --glass-specular: inset 0 1px 0 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 0 rgba(255, 255, 255, 0.05);
+  --glass-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.01) 46%, rgba(255, 255, 255, 0.07) 100%);
+  --glass-shadow: 0 16px 40px -10px rgba(0, 0, 0, 0.55), 0 2px 12px rgba(0, 0, 0, 0.35);
+  --glass-shadow-hover: 0 22px 48px -10px rgba(0, 0, 0, 0.68), 0 4px 16px rgba(0, 0, 0, 0.42);
 
   --text-primary: #f4f4f6;
   --text-secondary: #a1a1aa;
@@ -101,11 +117,12 @@ body {
   min-height: 100vh;
   background-color: var(--bg-canvas);
   background-image:
-    radial-gradient(62% 50% at 8% 4%, var(--bg-glow-1), transparent 65%),
-    radial-gradient(54% 48% at 92% 8%, var(--bg-glow-2), transparent 62%),
-    radial-gradient(58% 45% at 50% 96%, var(--bg-glow-3), transparent 65%),
+    radial-gradient(58% 48% at 10% 6%, var(--bg-glow-1), transparent 64%),
+    radial-gradient(52% 46% at 90% 10%, var(--bg-glow-2), transparent 60%),
+    radial-gradient(54% 46% at 84% 88%, var(--bg-glow-3), transparent 64%),
+    radial-gradient(48% 42% at 16% 86%, var(--bg-glow-4), transparent 62%),
     radial-gradient(var(--bg-dot) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 100% 100%, 22px 22px;
+  background-size: 100% 100%, 100% 100%, 100% 100%, 100% 100%, 24px 24px;
   background-attachment: fixed;
   color: var(--text-primary);
   transition: background-color 0.25s ease, color 0.25s ease;
@@ -2281,4 +2298,75 @@ body {
     bottom: 16px;
     justify-content: center;
   }
+}
+
+/* ========== Apple Liquid Glass (液态玻璃) Aesthetic ========== */
+.top-navbar,
+.home-hero,
+.bento-card,
+.feature-portal-card,
+.composer-card,
+.briefing-card,
+.settings-card,
+.timeline-section,
+.kanban-column {
+  background-color: var(--surface-panel);
+  background-image: var(--glass-sheen);
+  backdrop-filter: blur(26px) saturate(195%);
+  -webkit-backdrop-filter: blur(26px) saturate(195%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), var(--glass-shadow);
+}
+
+.kanban-column {
+  background-color: var(--surface-column);
+}
+
+.task-card,
+.timeline-row,
+.home-ai-box,
+.top-nav-tabs,
+.project-pill,
+.radar-status-pill,
+.icon-btn {
+  background-color: var(--surface-card);
+  backdrop-filter: blur(20px) saturate(185%);
+  -webkit-backdrop-filter: blur(20px) saturate(185%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), var(--shadow-sm);
+}
+
+.task-card:hover,
+.bento-card.clickable:hover,
+.feature-portal-card:hover,
+.timeline-row:hover {
+  background-color: var(--surface-card-hover);
+  border-color: var(--glass-border-strong);
+  box-shadow: var(--glass-specular), var(--glass-shadow-hover);
+}
+
+.top-nav-tab.active {
+  background-color: var(--surface-card-hover);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular), var(--shadow-xs);
+}
+
+.spotlight-modal,
+.drawer-panel,
+.dtp-popover,
+.toast-pill {
+  background-color: var(--surface-card-hover);
+  background-image: var(--glass-sheen);
+  backdrop-filter: blur(34px) saturate(210%);
+  -webkit-backdrop-filter: blur(34px) saturate(210%);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--glass-specular), var(--glass-shadow-hover);
+}
+
+.briefing-preview-box {
+  background-color: var(--surface-subtle);
+  backdrop-filter: blur(16px) saturate(170%);
+  -webkit-backdrop-filter: blur(16px) saturate(170%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-specular);
 }
