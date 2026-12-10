@@ -1019,6 +1019,8 @@ body {
 
 /* ---------- Composer & Search ---------- */
 .composer-card {
+  position: relative;
+  z-index: 25;
   background: var(--surface-panel);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-xl);
@@ -2320,6 +2322,13 @@ body {
 
 .kanban-column {
   background-color: var(--surface-column);
+}
+
+.filter-bar,
+.kanban-grid,
+.timeline-list {
+  position: relative;
+  z-index: 1;
 }
 
 .task-card,
