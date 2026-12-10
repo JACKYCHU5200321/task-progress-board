@@ -940,7 +940,7 @@ function App() {
               title="点击查看云端提醒排期"
             >
               <span className={`radar-dot ${reminderConfig.wechatConfigured ? 'ready' : ''}`} />
-              <span>{reminderConfig.wechatConfigured ? '云端提醒已就绪' : '待配置提醒'}</span>
+              <span>{reminderConfig.wechatConfigured ? '云端调度正常' : '待配置提醒'}</span>
             </button>
 
             <button
@@ -1036,11 +1036,11 @@ function App() {
               <section className="briefing-card">
                 <div className="briefing-header">
                   <div className="briefing-title-group">
-                    <h3>☀️ 每日 AI 管家早报</h3>
-                    <p>每天定时由云端汇总实时天气与逾期、进行中、7天内及远期任务，同步推送至微信与 Bark（离线也能准时收到）</p>
+                    <h3>☀️ 每日早报</h3>
+                    <p>按设定时间从云端汇总当日天气与待办状态，离线定时推送。</p>
                   </div>
                   <span className={`wechat-badge ${briefingConfig.enabled ? 'scheduled' : 'cancelled'}`} style={{ marginBottom: 0 }}>
-                    {briefingConfig.enabled ? `已开启 · 每日 ${briefingConfig.time}` : '未开启定时发送'}
+                    {briefingConfig.enabled ? `已启用 · 每日 ${briefingConfig.time}` : '未启用'}
                   </span>
                 </div>
 
@@ -1055,7 +1055,7 @@ function App() {
                     type="text"
                     className="briefing-time-input"
                     style={{ width: 132, fontWeight: 500 }}
-                    placeholder="天气城市(如:深圳)"
+                    placeholder="城市（如：香港）"
                     value={briefingConfig.city || ''}
                     onChange={(e) => setBriefingConfig((prev) => ({ ...prev, city: e.target.value }))}
                   />
@@ -1087,7 +1087,7 @@ function App() {
                     disabled={briefingLoading}
                     onClick={() => handleRunBriefingNow(false)}
                   >
-                    {briefingLoading ? '✨ 生成中...' : '✨ 立即预览早报'}
+                    {briefingLoading ? '生成中...' : '生成预览'}
                   </button>
                   <button
                     type="button"
@@ -1095,7 +1095,7 @@ function App() {
                     disabled={briefingLoading}
                     onClick={() => handleRunBriefingNow(true)}
                   >
-                    📤 立即试发（微信 + Bark）
+                    立即推送测试
                   </button>
                 </div>
 
@@ -1104,7 +1104,7 @@ function App() {
 
               <section className="timeline-section">
                 <div className="timeline-section-header">
-                  <span className="timeline-section-title">待发送的云端预约提醒</span>
+                  <span className="timeline-section-title">待发送队列</span>
                   <span className="column-badge">{armedReminders.length}</span>
                 </div>
                 {armedReminders.length === 0 ? (
@@ -1154,7 +1154,7 @@ function App() {
 
               <section className="timeline-section">
                 <div className="timeline-section-header">
-                  <span className="timeline-section-title">远期排期（&gt;7天，临近7天自动入云端）</span>
+                  <span className="timeline-section-title">本地待入云队列（&gt;7天）</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <button
                       type="button"
@@ -1247,8 +1247,8 @@ function App() {
           ) : activePage === 'settings' ? (
             <div key="settings" className="page-transition settings-grid">
               <div className="settings-card">
-                <h3>外观与交互偏好</h3>
-                <p className="settings-desc">切换浅色工作室或深色护眼主题，设置会自动保存在本地浏览器。</p>
+                <h3>外观与偏好</h3>
+                <p className="settings-desc">主题配置保存在当前浏览器，刷新后保持不变。</p>
                 <div className="settings-kv">
                   <span>当前主题</span>
                   <button
@@ -1256,7 +1256,7 @@ function App() {
                     className="pill-action-btn primary-pill"
                     onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
                   >
-                    {theme === 'light' ? '浅色模式（点击切换深色）' : '深色模式（点击切换浅色）'}
+                    {theme === 'light' ? '浅色主题' : '深色主题'}
                   </button>
                 </div>
                 <div className="settings-kv">
@@ -1266,34 +1266,43 @@ function App() {
               </div>
 
               <div className="settings-card">
-                <h3>云端定时提醒渠道</h3>
-                <p className="settings-desc">ActiDuo 云端延时调度已启用，支持微信 + Bark（iOS 原生推送）双通道同步触达，本地关闭后到点依然准时送达。</p>
+                <h3>推送通道与服务状态</h3>
+                <p className="settings-desc">云端队列独立运行，设备离线或关闭页面后仍按时触发。</p>
                 <div className="settings-kv">
-                  <span>微信定时提醒</span>
+                  <span>微信推送</span>
                   <span className={`wechat-badge ${reminderConfig.wechatConfigured ? 'scheduled' : 'pending-config'}`} style={{ marginBottom: 0 }}>
-                    {reminderConfig.wechatConfigured ? '已就绪' : '待配置密钥'}
+                    {reminderConfig.wechatConfigured ? '已就绪' : '未配置'}
                   </span>
                 </div>
                 <div className="settings-kv">
-                  <span>Bark 苹果推送（永不休眠）</span>
+                  <span>Bark 推送（iOS）</span>
                   <span className={`wechat-badge ${reminderConfig.barkConfigured ? 'scheduled' : 'pending-config'}`} style={{ marginBottom: 0 }}>
-                    {reminderConfig.barkConfigured ? '已就绪 · 双通道同步' : '未配置 BARK_URL'}
+                    {reminderConfig.barkConfigured ? '已就绪' : '未配置'}
                   </span>
                 </div>
                 <div className="settings-kv">
-                  <span>Email 独立时间点提醒</span>
-                  <span className="wechat-badge cancelled" style={{ marginBottom: 0 }}>已预留接口（后续可接）</span>
+                  <span>多通道同步</span>
+                  <span
+                    className={`wechat-badge ${reminderConfig.wechatConfigured && reminderConfig.barkConfigured ? 'scheduled' : 'cancelled'}`}
+                    style={{ marginBottom: 0 }}
+                  >
+                    {reminderConfig.wechatConfigured && reminderConfig.barkConfigured ? '微信 + Bark 并行' : '单通道'}
+                  </span>
                 </div>
                 <div className="settings-kv">
-                  <span>ActiDuo AI 助手</span>
+                  <span>邮件推送</span>
+                  <span className="wechat-badge cancelled" style={{ marginBottom: 0 }}>未接入</span>
+                </div>
+                <div className="settings-kv">
+                  <span>AI 解析与早报</span>
                   <span className={`wechat-badge ${aiStatus.configured ? 'scheduled' : 'pending-config'}`} style={{ marginBottom: 0 }}>
-                    {aiStatus.configured ? '已就绪' : '未配置 API Key'}
+                    {aiStatus.configured ? '已就绪' : '未配置'}
                   </span>
                 </div>
                 <div className="settings-kv">
-                  <span>本地数据备份</span>
+                  <span>数据备份</span>
                   <button type="button" className="pill-action-btn primary-pill" onClick={handleExportBackup}>
-                    导出 JSON 备份
+                    导出 JSON
                   </button>
                 </div>
               </div>
@@ -1303,10 +1312,10 @@ function App() {
               <section className="home-hero">
                 <div className="home-hero-top">
                   <div>
-                    <span className="home-hero-badge">ActiDuo · 智能任务与云端提醒</span>
-                    <h2>告诉我你要做什么，ActiDuo 自动排期并预约提醒</h2>
+                    <span className="home-hero-badge">ActiDuo Workspace</span>
+                    <h2>快速录入日程，自动同步看板与提醒</h2>
                     <p>
-                      直接在下方输入自然语言（包含截止时间、提醒时间或备注），ActiDuo AI 会自动解析并同步到看板与云端双通道提醒（微信 + Bark）；看板页则保留纯粹的手动精细控制。
+                      输入事项、时间与备注，自动拆解建单并排入云端提醒队列；如需精细编辑，可前往看板手动调整。
                     </p>
                   </div>
                   <button
@@ -1314,7 +1323,7 @@ function App() {
                     className="pill-action-btn primary-pill"
                     onClick={() => navigateTo('board', '/board')}
                   >
-                    进入手动看板 →
+                    打开看板 →
                   </button>
                 </div>
 
@@ -1325,17 +1334,17 @@ function App() {
                   <input
                     type="text"
                     className="home-ai-input"
-                    placeholder="例如：明天下午5点前提交全栈项目报告，提前1小时微信提醒我..."
+                    placeholder="例：明晚 8 点健身，提前 1 小时提醒；周六看演出..."
                     value={homeAiPrompt}
                     onChange={(e) => setHomeAiPrompt(e.target.value)}
                   />
                   <button type="submit" className="primary-btn" disabled={aiLoading || !homeAiPrompt.trim()}>
-                    {aiLoading ? '✨ 生成中...' : '✨ AI 创建任务'}
+                    {aiLoading ? '解析中...' : '解析并创建'}
                   </button>
                 </form>
 
                 <div className="home-ai-examples">
-                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>试试这样写：</span>
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>快捷示例：</span>
                   {[
                     '明晚8点交数据库作业，提前1小时微信提醒我',
                     '12月1日早上10点团队周会，9点半提醒，放到全栈看板',
@@ -1358,7 +1367,7 @@ function App() {
                   <div>
                     <div className="bento-label">总体完成度</div>
                     <div className="bento-value">{doneCount} / {scopedTasks.length}</div>
-                    <div className="bento-sub">点击前往 /board 推进任务</div>
+                    <div className="bento-sub">查看全部任务进度</div>
                   </div>
                   <div className="ring-wrap">
                     <svg width="48" height="48" viewBox="0 0 48 48">
@@ -1386,7 +1395,7 @@ function App() {
                     <div className="bento-value">
                       {nextReminder ? formatCountdown(new Date(nextReminder.wechatRemindAt).getTime(), nowMs) : '暂无排期'}
                     </div>
-                    <div className="bento-sub">{nextReminder ? nextReminder.title : '点击前往 /reminders 管理排期'}</div>
+                    <div className="bento-sub">{nextReminder ? nextReminder.title : '暂无待发提醒，前往排期'}</div>
                   </div>
                   <span className="bento-pill-icon emerald">
                     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
@@ -1406,7 +1415,7 @@ function App() {
                   <div>
                     <div className="bento-label">紧急 / 即将到期</div>
                     <div className="bento-value">{urgentCount} 项</div>
-                    <div className="bento-sub">点击直达紧急任务列表</div>
+                    <div className="bento-sub">查看已逾期与即将到期项</div>
                   </div>
                   <span className="bento-pill-icon crimson">
                     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
@@ -1431,8 +1440,8 @@ function App() {
                     <span className="feature-arrow">→</span>
                   </div>
                   <div>
-                    <h3>三列拖拽任务看板</h3>
-                    <p>按待办、进行中、已完成流转卡片，支持跨项目筛选与一键快捷时间芯片。</p>
+                    <h3>任务看板</h3>
+                    <p>按待办、进行中、已完成拖拽流转，支持按项目与状态筛选。</p>
                   </div>
                   <span className="feature-route-pill">/board</span>
                 </div>
@@ -1452,8 +1461,8 @@ function App() {
                     <span className="feature-arrow">→</span>
                   </div>
                   <div>
-                    <h3>日程时间轴视图</h3>
-                    <p>按已逾期、今天、明天与未来排期自动聚合，时间线一目了然。</p>
+                    <h3>时间轴</h3>
+                    <p>按逾期、今日、明日与远期自动分组，快速核对截止节点。</p>
                   </div>
                   <span className="feature-route-pill">/timeline</span>
                 </div>
@@ -1469,8 +1478,8 @@ function App() {
                     <span className="feature-arrow">→</span>
                   </div>
                   <div>
-                    <h3>ActiDuo 云端提醒中心</h3>
-                    <p>集中查看所有已预约的云端定时消息，支持随时修改时间或一键撤回。</p>
+                    <h3>提醒中心</h3>
+                    <p>管理云端定时提醒与每日早报，支持随时改期或撤回。</p>
                   </div>
                   <span className="feature-route-pill">/reminders</span>
                 </div>
@@ -1486,8 +1495,8 @@ function App() {
                     <span className="feature-arrow">→</span>
                   </div>
                   <div>
-                    <h3>系统与渠道设置</h3>
-                    <p>切换浅色/深色主题，检查云端提醒与 AI 助手状态。</p>
+                    <h3>系统设置</h3>
+                    <p>外观主题、推送通道状态与数据导出。</p>
                   </div>
                   <span className="feature-route-pill">/settings</span>
                 </div>
@@ -1509,7 +1518,7 @@ function App() {
                   ref={newTaskInputRef}
                   type="text"
                   className="task-input-title"
-                  placeholder={activeProject ? `在「${activeProject.name}」中添加新任务...` : '快速记录一条任务（支持下方一键选时间）...'}
+                  placeholder={activeProject ? `在「${activeProject.name}」中添加新任务...` : '输入任务标题，回车快速创建...'}
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                 />
@@ -1557,7 +1566,7 @@ function App() {
 
               <div className="time-group">
                 <DateTimePicker
-                  label="微信提醒"
+                  label="云端提醒"
                   value={newWechatRemindAt}
                   onChange={setNewWechatRemindAt}
                   nowMs={nowMs}
@@ -1641,7 +1650,7 @@ function App() {
 
                     <div className="card-stack">
                       {colTasks.length === 0 ? (
-                        <div className="empty-column-hint">拖拽卡片到此处，或新建{col.label}任务</div>
+                        <div className="empty-column-hint">暂无任务，可新建或拖入卡片</div>
                       ) : (
                         colTasks.map((task) => {
                           const dueInfo = getDueStatus(task.dueDate, task.status, nowMs)
@@ -1720,7 +1729,7 @@ function App() {
           ) : (
             <div className="timeline-list">
               {timelineGroups.length === 0 ? (
-                <div className="empty-column-hint">当前筛选下暂无任务</div>
+                <div className="empty-column-hint">当前筛选条件下无匹配任务</div>
               ) : (
                 timelineGroups.map((group) => (
                   <section key={group.key} className="timeline-section">
@@ -1810,7 +1819,7 @@ function App() {
 
             <div className="drawer-field">
               <div className="label-row-between">
-                <label className="drawer-label">备注详情（微信提醒时也会附带发送）</label>
+                <label className="drawer-label">备注（推送提醒时附带）</label>
                 <button
                   type="button"
                   className="chip-btn"
@@ -1874,7 +1883,7 @@ function App() {
             </div>
 
             <div className="drawer-field">
-              <label className="drawer-label">微信定时提醒</label>
+              <label className="drawer-label">定时提醒</label>
               <DateTimePicker
                 fullWidth
                 value={drawerTask.wechatRemindAt || ''}
