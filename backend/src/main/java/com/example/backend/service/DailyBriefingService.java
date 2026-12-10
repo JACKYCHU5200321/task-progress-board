@@ -72,6 +72,12 @@ public class DailyBriefingService {
     @Value("${reminder.wechat.token:}")
     private String wechatToken;
 
+    @Value("${weather.qweather.api-key:}")
+    private String qweatherApiKey;
+
+    @Value("${weather.qweather.api-host:}")
+    private String qweatherApiHost;
+
     public DailyBriefingService(
             TaskRepository taskRepository,
             AiAssistantService aiAssistantService,
@@ -238,14 +244,144 @@ public class DailyBriefingService {
     }
 
     /**
-     * 通过免费的 Open-Meteo 接口查询城市今日天气（无需 API Key，失败时静默降级）。
+     * 三级智能天气查询：
+     * 1. 香港 / Hong Kong / HK -> 直连香港天文台（HKO）官方免费开放 API（最权威准确）
+     * 2. 其他城市若配置了 QWEATHER_API_KEY -> 调用和风天气（中国气象局权威数据）
+     * 3. 兜底 -> 优化版 Open-Meteo（附当前实况气温与预计降水量 mm）
      */
     private String fetchWeatherSummary(String city) {
         if (city == null || city.isBlank()) {
             return null;
         }
+        String trimmed = city.trim();
+        if (isHongKong(trimmed)) {
+            String hko = fetchHkoWeather();
+            if (hko != null && !hko.isBlank()) {
+                return hko;
+            }
+        }
+        if (qweatherApiKey != null && !qweatherApiKey.isBlank()) {
+            String qw = fetchQWeather(trimmed);
+            if (qw != null && !qw.isBlank()) {
+                return qw;
+            }
+        }
+        return fetchOpenMeteoWeather(trimmed);
+    }
+
+    private static boolean isHongKong(String city) {
+        String lower = city.toLowerCase();
+        return lower.equals("香港") || lower.equals("hong kong") || lower.equals("hongkong") || lower.equals("hk");
+    }
+
+    private String fetchHkoWeather() {
         try {
-            String encoded = URLEncoder.encode(city.trim(), StandardCharsets.UTF_8);
+            String fndUrl = "https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=fnd&lang=sc";
+            HttpRequest fndReq = HttpRequest.newBuilder().uri(URI.create(fndUrl)).timeout(Duration.ofSeconds(6)).GET().build();
+            HttpResponse<String> fndRes = httpClient.send(fndReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (fndRes.statusCode() != 200 || fndRes.body() == null) return null;
+
+            String body = fndRes.body();
+            int arrIdx = body.indexOf("\"weatherForecast\"");
+            String firstDay = arrIdx >= 0 ? body.substring(arrIdx) : body;
+            String forecastWeather = extractJsonString(firstDay, "forecastWeather");
+            String psr = extractJsonString(firstDay, "PSR");
+
+            String maxTemp = extractNestedNumber(firstDay, "forecastMaxtemp", "value");
+            String minTemp = extractNestedNumber(firstDay, "forecastMintemp", "value");
+
+            if (maxTemp != null && minTemp != null) {
+                StringBuilder sb = new StringBuilder("香港（香港天文台官方预报），");
+                if (forecastWeather != null && !forecastWeather.isBlank()) {
+                    sb.append(forecastWeather).append("，");
+                }
+                sb.append(minTemp).append("°C ~ ").append(maxTemp).append("°C");
+                if (psr != null && !psr.isBlank()) {
+                    sb.append("，降雨概率：").append(psr);
+                }
+                return sb.toString();
+            }
+        } catch (Exception e) {
+            log.debug("查询香港天文台天气失败，降级其他数据源: {}", e.getMessage());
+        }
+        return null;
+    }
+
+    private String fetchQWeather(String city) {
+        try {
+            String key = qweatherApiKey.trim();
+            String customHost = (qweatherApiHost != null ? qweatherApiHost.trim() : "")
+                    .replaceFirst("^https?://", "")
+                    .replaceAll("/+$", "");
+            String geoBase = customHost.isEmpty() ? "https://geoapi.qweather.com/v2/city/lookup" : "https://" + customHost + "/geo/v2/city/lookup";
+            String weatherBase = customHost.isEmpty() ? "https://devapi.qweather.com/v7/weather" : "https://" + customHost + "/v7/weather";
+
+            String encoded = URLEncoder.encode(city, StandardCharsets.UTF_8);
+            String geoJson = fetchTextWithGzip(geoBase + "?location=" + encoded + "&number=1", key);
+            if (geoJson == null) return null;
+
+            int locIdx = geoJson.indexOf("\"location\"");
+            if (locIdx < 0) return null;
+            String locSection = geoJson.substring(locIdx);
+            String locationId = extractJsonString(locSection, "id");
+            String cityName = extractJsonString(locSection, "name");
+            if (locationId == null || locationId.isBlank()) return null;
+
+            String dailyJson = fetchTextWithGzip(weatherBase + "/3d?location=" + locationId, key);
+            if (dailyJson == null) return null;
+            int dailyIdx = dailyJson.indexOf("\"daily\"");
+            if (dailyIdx < 0) return null;
+            String day0 = dailyJson.substring(dailyIdx);
+
+            String tMin = extractJsonString(day0, "tempMin");
+            String tMax = extractJsonString(day0, "tempMax");
+            String textDay = extractJsonString(day0, "textDay");
+            String textNight = extractJsonString(day0, "textNight");
+            String precip = extractJsonString(day0, "precip");
+            if (tMin == null || tMax == null) return null;
+
+            String weatherDesc = (textDay != null && textNight != null && !textDay.equals(textNight))
+                    ? "白天" + textDay + "、夜间" + textNight
+                    : (textDay != null ? textDay : "未知");
+
+            StringBuilder sb = new StringBuilder();
+            sb.append(cityName != null ? cityName : city)
+              .append("（和风天气），")
+              .append(weatherDesc)
+              .append("，").append(tMin).append("°C ~ ").append(tMax).append("°C");
+            if (precip != null && !precip.isBlank() && !"0.0".equals(precip)) {
+                sb.append("，预计降水量 ").append(precip).append("mm");
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            log.debug("查询和风天气失败，降级 Open-Meteo: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private String fetchTextWithGzip(String url, String qweatherKey) throws Exception {
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .timeout(Duration.ofSeconds(6))
+                .header("X-QW-Api-Key", qweatherKey)
+                .header("Accept-Encoding", "gzip")
+                .GET()
+                .build();
+        HttpResponse<byte[]> res = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
+        if (res.statusCode() != 200 || res.body() == null) return null;
+        boolean isGzip = res.headers().firstValue("Content-Encoding")
+                .map(v -> v.toLowerCase().contains("gzip")).orElse(false);
+        if (isGzip || (res.body().length >= 2 && res.body()[0] == (byte) 0x1f && res.body()[1] == (byte) 0x8b)) {
+            try (java.util.zip.GZIPInputStream gis = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(res.body()))) {
+                return new String(gis.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        }
+        return new String(res.body(), StandardCharsets.UTF_8);
+    }
+
+    private String fetchOpenMeteoWeather(String city) {
+        try {
+            String encoded = URLEncoder.encode(city, StandardCharsets.UTF_8);
             String geoUrl = "https://geocoding-api.open-meteo.com/v1/search?name=" + encoded + "&count=1&language=zh";
             HttpRequest geoReq = HttpRequest.newBuilder().uri(URI.create(geoUrl)).timeout(Duration.ofSeconds(5)).GET().build();
             HttpResponse<String> geoRes = httpClient.send(geoReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -256,7 +392,7 @@ public class DailyBriefingService {
             if (lat == null || lon == null) return null;
 
             String forecastUrl = "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon
-                    + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FShanghai&forecast_days=1";
+                    + "&current=temperature_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=Asia%2FShanghai&forecast_days=1";
             HttpRequest wReq = HttpRequest.newBuilder().uri(URI.create(forecastUrl)).timeout(Duration.ofSeconds(5)).GET().build();
             HttpResponse<String> wRes = httpClient.send(wReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (wRes.statusCode() != 200) return null;
@@ -265,17 +401,29 @@ public class DailyBriefingService {
             String tMax = extractFirstArrayNumber(wRes.body(), "temperature_2m_max");
             String tMin = extractFirstArrayNumber(wRes.body(), "temperature_2m_min");
             String rainProb = extractFirstArrayNumber(wRes.body(), "precipitation_probability_max");
+            String precipSum = extractFirstArrayNumber(wRes.body(), "precipitation_sum");
             if (tMax == null || tMin == null) return null;
 
             int code = codeStr != null ? (int) Double.parseDouble(codeStr) : 0;
             String desc = mapWeatherCode(code);
-            return String.format("%s，%s，%s°C ~ %s°C%s",
-                    city.trim(), desc, tMin, tMax,
-                    rainProb != null ? "，降水概率 " + rainProb + "%" : "");
+            StringBuilder sb = new StringBuilder();
+            sb.append(city).append("，").append(desc).append("，").append(tMin).append("°C ~ ").append(tMax).append("°C");
+            if (rainProb != null) {
+                sb.append("，降水概率 ").append(rainProb).append("%");
+            }
+            if (precipSum != null) {
+                sb.append("，预计降水量 ").append(precipSum).append("mm");
+            }
+            return sb.toString();
         } catch (Exception e) {
             log.debug("查询天气失败，跳过天气段落: {}", e.getMessage());
             return null;
         }
+    }
+
+    private static String extractNestedNumber(String json, String outerKey, String innerKey) {
+        Matcher m = Pattern.compile("\"" + outerKey + "\"\\s*:\\s*\\{[^{}]*\"" + innerKey + "\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)").matcher(json);
+        return m.find() ? m.group(1) : null;
     }
 
     private static String extractJsonNumber(String json, String key) {

@@ -15,6 +15,8 @@
  * - AI_MODEL                = deepseek-ai/DeepSeek-V4.1-Flash
  * - BARK_URL                = (可选) 你的 Bark 推送地址，如 https://api.day.app/你的Key
  * - BARK_ICON               = (可选) 推送弹窗图标 URL，如 https://你的前端域名/actiduo-icon.png
+ * - QWEATHER_API_KEY        = (可选) 和风天气 API Key（用于内地城市精准天气）
+ * - QWEATHER_API_HOST       = (可选) 和风天气专属 API Host（如 xxxx.re.qweatherapi.com）
  */
 export default {
   async fetch(request, env) {
@@ -140,7 +142,7 @@ async function handleDailyBriefing(request, env) {
   const todayLabel = `${shanghaiNow} ${weekNames[shanghaiDate.getUTCDay()]}`;
 
   const city = (reqBody.city || env.BRIEFING_CITY || '').trim();
-  const weatherSummary = await fetchWeatherSummary(city);
+  const weatherSummary = await fetchWeatherSummary(city, env);
 
   let briefingText = `🌤️ 小猪主人早安！今天是 ${todayLabel}${weatherSummary ? `\n今日天气：${weatherSummary}` : ''}\n\n目前暂无待办任务，好好享受轻松自在的一天吧！`;
 
@@ -329,13 +331,84 @@ async function sendBark(env, title, body, fallbackUrl, fallbackIcon) {
 }
 
 /**
- * 通过 Open-Meteo 免费接口查询城市今日天气（无需 API Key）
+ * 三级智能天气查询：
+ * 1. 香港 / Hong Kong / HK -> 香港天文台（HKO）官方免费开放 API
+ * 2. 配置了 QWEATHER_API_KEY -> 和风天气（中国气象局数据）
+ * 3. 兜底 -> 优化版 Open-Meteo（附预计降水量 mm）
  */
-async function fetchWeatherSummary(city) {
+async function fetchWeatherSummary(city, env = {}) {
   if (!city) return '';
+  const trimmed = city.trim();
+  const lower = trimmed.toLowerCase();
+
+  // 1. 香港直连香港天文台官方 API（免 Key、最权威）
+  if (lower === '香港' || lower === 'hong kong' || lower === 'hongkong' || lower === 'hk') {
+    try {
+      const fndRes = await fetch('https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=fnd&lang=sc');
+      if (fndRes.ok) {
+        const fnd = await fndRes.json();
+        const today = fnd?.weatherForecast?.[0];
+        const tMin = today?.forecastMintemp?.value;
+        const tMax = today?.forecastMaxtemp?.value;
+        if (tMin != null && tMax != null) {
+          const desc = today.forecastWeather || '';
+          const psr = today.PSR ? `，降雨概率：${today.PSR}` : '';
+          return `香港（香港天文台官方预报），${desc ? `${desc}，` : ''}${tMin}°C ~ ${tMax}°C${psr}`;
+        }
+      }
+    } catch {
+      // 失败则继续降级
+    }
+  }
+
+  // 2. 和风天气（若配置了 QWEATHER_API_KEY）
+  const qwKey = (env.QWEATHER_API_KEY || '').trim();
+  if (qwKey) {
+    try {
+      const customHost = (env.QWEATHER_API_HOST || '')
+        .trim()
+        .replace(/^https?:\/\//, '')
+        .replace(/\/+$/, '');
+      const geoBase = customHost
+        ? `https://${customHost}/geo/v2/city/lookup`
+        : 'https://geoapi.qweather.com/v2/city/lookup';
+      const weatherBase = customHost
+        ? `https://${customHost}/v7/weather`
+        : 'https://devapi.qweather.com/v7/weather';
+
+      const geoRes = await fetch(`${geoBase}?location=${encodeURIComponent(trimmed)}&number=1`, {
+        headers: { 'X-QW-Api-Key': qwKey },
+      });
+      if (geoRes.ok) {
+        const geo = await geoRes.json();
+        const loc = geo?.location?.[0];
+        if (loc?.id) {
+          const dRes = await fetch(`${weatherBase}/3d?location=${loc.id}`, {
+            headers: { 'X-QW-Api-Key': qwKey },
+          });
+          if (dRes.ok) {
+            const dData = await dRes.json();
+            const day0 = dData?.daily?.[0];
+            if (day0?.tempMin != null && day0?.tempMax != null) {
+              const desc =
+                day0.textDay && day0.textNight && day0.textDay !== day0.textNight
+                  ? `白天${day0.textDay}、夜间${day0.textNight}`
+                  : day0.textDay || '未知';
+              const precipPart = day0.precip && day0.precip !== '0.0' ? `，预计降水量 ${day0.precip}mm` : '';
+              return `${loc.name || trimmed}（和风天气），${desc}，${day0.tempMin}°C ~ ${day0.tempMax}°C${precipPart}`;
+            }
+          }
+        }
+      }
+    } catch {
+      // 失败则降级 Open-Meteo
+    }
+  }
+
+  // 3. Open-Meteo 兜底（含预计降水量 mm）
   try {
     const geoRes = await fetch(
-      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=zh`
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(trimmed)}&count=1&language=zh`
     );
     if (!geoRes.ok) return '';
     const geo = await geoRes.json();
@@ -343,7 +416,7 @@ async function fetchWeatherSummary(city) {
     if (!loc) return '';
 
     const wRes = await fetch(
-      `https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FShanghai&forecast_days=1`
+      `https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=Asia%2FShanghai&forecast_days=1`
     );
     if (!wRes.ok) return '';
     const w = await wRes.json();
@@ -351,6 +424,7 @@ async function fetchWeatherSummary(city) {
     const tMax = w?.daily?.temperature_2m_max?.[0];
     const tMin = w?.daily?.temperature_2m_min?.[0];
     const rain = w?.daily?.precipitation_probability_max?.[0];
+    const precipSum = w?.daily?.precipitation_sum?.[0];
     if (tMax == null || tMin == null) return '';
 
     const desc =
@@ -371,7 +445,7 @@ async function fetchWeatherSummary(city) {
                     : code >= 95
                       ? '雷阵雨'
                       : '阴天';
-    return `${city}，${desc}，${tMin}°C ~ ${tMax}°C${rain != null ? `，降水概率 ${rain}%` : ''}`;
+    return `${trimmed}，${desc}，${tMin}°C ~ ${tMax}°C${rain != null ? `，降水概率 ${rain}%` : ''}${precipSum != null ? `，预计降水量 ${precipSum}mm` : ''}`;
   } catch {
     return '';
   }
