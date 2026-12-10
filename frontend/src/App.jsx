@@ -1619,7 +1619,14 @@ function App() {
           {activePage === 'board' ? (
             <div className="kanban-grid">
               {columns.map((col) => {
-                const colTasks = filteredTasks.filter((t) => t.status === col.key)
+                const colTasks = filteredTasks
+                  .filter((t) => t.status === col.key)
+                  .sort((a, b) => {
+                    if (!a.dueDate && !b.dueDate) return 0
+                    if (!a.dueDate) return 1
+                    if (!b.dueDate) return -1
+                    return a.dueDate.localeCompare(b.dueDate)
+                  })
                 return (
                   <div
                     key={col.key}
