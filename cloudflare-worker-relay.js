@@ -341,20 +341,38 @@ async function fetchWeatherSummary(city, env = {}) {
   const trimmed = city.trim();
   const lower = trimmed.toLowerCase();
 
-  // 1. 香港直连香港天文台官方 API（免 Key、最权威）
+  // 1. 香港直连香港天文台官方 API（免 Key、最权威；严格匹配当日日期，避免 fnd 滚动成明天）
   if (lower === '香港' || lower === 'hong kong' || lower === 'hongkong' || lower === 'hk') {
     try {
-      const fndRes = await fetch('https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=fnd&lang=sc');
-      if (fndRes.ok) {
-        const fnd = await fndRes.json();
-        const today = fnd?.weatherForecast?.[0];
-        const tMin = today?.forecastMintemp?.value;
-        const tMax = today?.forecastMaxtemp?.value;
-        if (tMin != null && tMax != null) {
-          const desc = today.forecastWeather || '';
-          const psr = today.PSR ? `，降雨概率：${today.PSR}` : '';
-          return `香港（香港天文台官方预报），${desc ? `${desc}，` : ''}${tMin}°C ~ ${tMax}°C${psr}`;
-        }
+      const shDate = new Date(Date.now() + 8 * 3600 * 1000);
+      const todayYmd = shDate.toISOString().slice(0, 10).replace(/-/g, '');
+      const [flwRes, rhrRes, fndRes] = await Promise.all([
+        fetch('https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=flw&lang=sc').catch(() => null),
+        fetch('https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=rhrread&lang=sc').catch(() => null),
+        fetch('https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=fnd&lang=sc').catch(() => null),
+      ]);
+
+      const flw = flwRes && flwRes.ok ? await flwRes.json() : null;
+      const rhr = rhrRes && rhrRes.ok ? await rhrRes.json() : null;
+      const fnd = fndRes && fndRes.ok ? await fndRes.json() : null;
+
+      const flwDesc = flw?.forecastDesc?.trim() || '';
+      const hkoTempItem = rhr?.temperature?.data?.find((d) => d.place === '香港天文台');
+      const currentTemp = hkoTempItem?.value;
+      const todayFnd = Array.isArray(fnd?.weatherForecast)
+        ? fnd.weatherForecast.find((d) => d.forecastDate === todayYmd)
+        : null;
+      const tMin = todayFnd?.forecastMintemp?.value;
+      const tMax = todayFnd?.forecastMaxtemp?.value;
+
+      if (flwDesc || tMax != null || currentTemp != null) {
+        const parts = ['香港（香港天文台官方今日预报）'];
+        if (currentTemp != null) parts.push(`当前实况 ${currentTemp}°C`);
+        if (tMin != null && tMax != null) parts.push(`今日气温 ${tMin}°C ~ ${tMax}°C`);
+        if (flwDesc) parts.push(flwDesc);
+        else if (todayFnd?.forecastWeather) parts.push(todayFnd.forecastWeather);
+        if (todayFnd?.PSR) parts.push(`降雨概率：${todayFnd.PSR}`);
+        return parts.join('，');
       }
     } catch {
       // 失败则继续降级

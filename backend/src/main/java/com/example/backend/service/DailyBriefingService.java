@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -276,31 +277,86 @@ public class DailyBriefingService {
 
     private String fetchHkoWeather() {
         try {
-            String fndUrl = "https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=fnd&lang=sc";
-            HttpRequest fndReq = HttpRequest.newBuilder().uri(URI.create(fndUrl)).timeout(Duration.ofSeconds(6)).GET().build();
-            HttpResponse<String> fndRes = httpClient.send(fndReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (fndRes.statusCode() != 200 || fndRes.body() == null) return null;
+            String todayYmd = LocalDateTime.now(ZoneId.of("Asia/Shanghai"))
+                    .format(DateTimeFormatter.ofPattern("yyyyMMdd"));
 
-            String body = fndRes.body();
-            int arrIdx = body.indexOf("\"weatherForecast\"");
-            String firstDay = arrIdx >= 0 ? body.substring(arrIdx) : body;
-            String forecastWeather = extractJsonString(firstDay, "forecastWeather");
-            String psr = extractJsonString(firstDay, "PSR");
-
-            String maxTemp = extractNestedNumber(firstDay, "forecastMaxtemp", "value");
-            String minTemp = extractNestedNumber(firstDay, "forecastMintemp", "value");
-
-            if (maxTemp != null && minTemp != null) {
-                StringBuilder sb = new StringBuilder("香港（香港天文台官方预报），");
-                if (forecastWeather != null && !forecastWeather.isBlank()) {
-                    sb.append(forecastWeather).append("，");
+            // 1. 本港地区当日天气预报（flw）：永远对应“今日”权威预报文案
+            String flwDesc = null;
+            try {
+                HttpRequest flwReq = HttpRequest.newBuilder()
+                        .uri(URI.create("https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=flw&lang=sc"))
+                        .timeout(Duration.ofSeconds(6)).GET().build();
+                HttpResponse<String> flwRes = httpClient.send(flwReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (flwRes.statusCode() == 200 && flwRes.body() != null) {
+                    flwDesc = extractJsonString(flwRes.body(), "forecastDesc");
                 }
-                sb.append(minTemp).append("°C ~ ").append(maxTemp).append("°C");
-                if (psr != null && !psr.isBlank()) {
-                    sb.append("，降雨概率：").append(psr);
-                }
-                return sb.toString();
+            } catch (Exception ignored) {
             }
+
+            // 2. 当前实况气温（rhrread）：取“香港天文台”站实时温度
+            String currentTemp = null;
+            try {
+                HttpRequest rhrReq = HttpRequest.newBuilder()
+                        .uri(URI.create("https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=rhrread&lang=sc"))
+                        .timeout(Duration.ofSeconds(6)).GET().build();
+                HttpResponse<String> rhrRes = httpClient.send(rhrReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (rhrRes.statusCode() == 200 && rhrRes.body() != null) {
+                    Matcher tm = Pattern.compile("\"place\"\\s*:\\s*\"香港天文台\"[^{}]*\"value\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)")
+                            .matcher(rhrRes.body());
+                    if (tm.find()) {
+                        currentTemp = tm.group(1);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+
+            // 3. 九天预报（fnd）：严格核对 forecastDate == todayYmd，避免中午前后滚动成“明天”的气温
+            String minTemp = null;
+            String maxTemp = null;
+            String psr = null;
+            String fndWeather = null;
+            try {
+                HttpRequest fndReq = HttpRequest.newBuilder()
+                        .uri(URI.create("https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=fnd&lang=sc"))
+                        .timeout(Duration.ofSeconds(6)).GET().build();
+                HttpResponse<String> fndRes = httpClient.send(fndReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (fndRes.statusCode() == 200 && fndRes.body() != null) {
+                    String dateMarker = "\"forecastDate\":\"" + todayYmd + "\"";
+                    int idx = fndRes.body().indexOf(dateMarker);
+                    if (idx < 0) {
+                        Matcher dm = Pattern.compile("\"forecastDate\"\\s*:\\s*\"" + todayYmd + "\"").matcher(fndRes.body());
+                        if (dm.find()) idx = dm.start();
+                    }
+                    if (idx >= 0) {
+                        String todaySlice = fndRes.body().substring(idx, Math.min(fndRes.body().length(), idx + 900));
+                        fndWeather = extractJsonString(todaySlice, "forecastWeather");
+                        psr = extractJsonString(todaySlice, "PSR");
+                        maxTemp = extractNestedNumber(todaySlice, "forecastMaxtemp", "value");
+                        minTemp = extractNestedNumber(todaySlice, "forecastMintemp", "value");
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+
+            if (flwDesc == null && maxTemp == null && currentTemp == null) {
+                return null;
+            }
+            StringBuilder sb = new StringBuilder("香港（香港天文台官方今日预报）");
+            if (currentTemp != null) {
+                sb.append("，当前实况 ").append(currentTemp).append("°C");
+            }
+            if (minTemp != null && maxTemp != null) {
+                sb.append("，今日气温 ").append(minTemp).append("°C ~ ").append(maxTemp).append("°C");
+            }
+            if (flwDesc != null && !flwDesc.isBlank()) {
+                sb.append("，").append(flwDesc.trim());
+            } else if (fndWeather != null && !fndWeather.isBlank()) {
+                sb.append("，").append(fndWeather.trim());
+            }
+            if (psr != null && !psr.isBlank()) {
+                sb.append("，降雨概率：").append(psr);
+            }
+            return sb.toString();
         } catch (Exception e) {
             log.debug("查询香港天文台天气失败，降级其他数据源: {}", e.getMessage());
         }
