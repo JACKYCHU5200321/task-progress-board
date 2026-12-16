@@ -390,6 +390,12 @@ function App() {
   const [draggingTaskId, setDraggingTaskId] = useState(null)
   const [dragOverCol, setDragOverCol] = useState(null)
 
+  // 月度日历视图状态（用于时间轴页快速查看整月排期与空闲日）
+  const [calYear, setCalYear] = useState(() => new Date().getFullYear())
+  const [calMonth, setCalMonth] = useState(() => new Date().getMonth())
+  const [selectedCalDate, setSelectedCalDate] = useState(null)
+  const [showMonthPicker, setShowMonthPicker] = useState(false)
+
   const [toast, setToast] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -540,11 +546,13 @@ function App() {
       { key: 'none', title: '未设时间', hint: '暂无日期安排', dotClass: 'tl-dot-none', items: [] },
     ]
 
-    const sorted = [...filteredTasks].sort((a, b) => {
-      const ta = a.dueDate || a.wechatRemindAt || '9999'
-      const tb = b.dueDate || b.wechatRemindAt || '9999'
-      return ta.localeCompare(tb)
-    })
+    const sorted = [...filteredTasks]
+      .filter((t) => t.status !== 'DONE')
+      .sort((a, b) => {
+        const ta = a.dueDate || a.wechatRemindAt || '9999'
+        const tb = b.dueDate || b.wechatRemindAt || '9999'
+        return ta.localeCompare(tb)
+      })
 
     sorted.forEach((task) => {
       const refStr = task.dueDate || task.wechatRemindAt
@@ -553,7 +561,7 @@ function App() {
         return
       }
       const ms = new Date(refStr).getTime()
-      if (task.status !== 'DONE' && ms < nowMs) groups[0].items.push(task)
+      if (ms < nowMs) groups[0].items.push(task)
       else if (ms <= todayEnd.getTime()) groups[1].items.push(task)
       else if (ms <= sevenDaysEnd.getTime()) groups[2].items.push(task)
       else if (ms <= thirtyDaysEnd.getTime()) groups[3].items.push(task)
@@ -562,6 +570,70 @@ function App() {
 
     return groups.filter((g) => g.items.length > 0)
   }, [filteredTasks, nowMs])
+
+  /** 按“YYYY-MM-DD”聚合未完成且有截止日期的任务（供月度日历表标记与筛选） */
+  const calendarTasksByDate = useMemo(() => {
+    const map = new Map()
+    filteredTasks.forEach((task) => {
+      if (task.status === 'DONE' || !task.dueDate) return
+      const key = task.dueDate.slice(0, 10)
+      if (!map.has(key)) map.set(key, [])
+      map.get(key).push(task)
+    })
+    map.forEach((list) => list.sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || '')))
+    return map
+  }, [filteredTasks])
+
+  /** 生成当前选中年份/月份的真实月历网格（周一 ~ 周日） */
+  const calendarCells = useMemo(() => {
+    const firstDayJs = new Date(calYear, calMonth, 1).getDay()
+    const leadingBlanks = (firstDayJs + 6) % 7 // 周一=0 .. 周日=6
+    const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate()
+    const cells = []
+    for (let i = 0; i < leadingBlanks; i += 1) {
+      cells.push(null)
+    }
+    const yStr = String(calYear)
+    const mStr = String(calMonth + 1).padStart(2, '0')
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      const dStr = String(d).padStart(2, '0')
+      cells.push({ day: d, dateKey: `${yStr}-${mStr}-${dStr}` })
+    }
+    return cells
+  }, [calYear, calMonth])
+
+  const todayDateKey = useMemo(() => {
+    const d = new Date(nowMs)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }, [nowMs])
+
+  const shiftCalendarMonth = (delta) => {
+    const next = new Date(calYear, calMonth + delta, 1)
+    setCalYear(next.getFullYear())
+    setCalMonth(next.getMonth())
+    setShowMonthPicker(false)
+  }
+
+  const jumpCalendarToday = () => {
+    const now = new Date()
+    setCalYear(now.getFullYear())
+    setCalMonth(now.getMonth())
+    setSelectedCalDate(null)
+    setShowMonthPicker(false)
+  }
+
+  const selectedDayTasks = useMemo(
+    () => (selectedCalDate ? calendarTasksByDate.get(selectedCalDate) || [] : []),
+    [selectedCalDate, calendarTasksByDate]
+  )
+
+  const formatDateWithWeekday = (dateKey) => {
+    if (!dateKey) return ''
+    const [y, m, d] = dateKey.split('-').map(Number)
+    const wNames = ['星期天', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
+    const wd = wNames[new Date(y, m - 1, d).getDay()]
+    return `${dateKey} ${wd}`
+  }
 
   // ---------- 3. 项目与任务 CRUD 操作 ----------
 
@@ -1735,8 +1807,159 @@ function App() {
             </div>
           ) : (
             <div className="timeline-list">
-              {timelineGroups.length === 0 ? (
-                <div className="empty-column-hint">当前筛选条件下无匹配任务</div>
+              {/* 月度日历表：一眼查看整月哪天有截止任务 / 哪天有空 */}
+              <section className="calendar-card">
+                <div className="calendar-header">
+                  <div className="calendar-title-wrap">
+                    <button
+                      type="button"
+                      className="calendar-ym-btn"
+                      onClick={() => setShowMonthPicker((v) => !v)}
+                      title="点击选择年份和月份"
+                    >
+                      <span>{calYear}年 {calMonth + 1}月</span>
+                      <span className="calendar-caret">{showMonthPicker ? '▴' : '▾'}</span>
+                    </button>
+                    <span className="calendar-legend">
+                      <span className="cal-legend-dot has-task" /> 有截止任务
+                    </span>
+                  </div>
+
+                  <div className="calendar-nav-btns">
+                    <button type="button" className="pill-action-btn" onClick={() => shiftCalendarMonth(-1)}>
+                      ‹ 上个月
+                    </button>
+                    <button type="button" className="pill-action-btn" onClick={jumpCalendarToday}>
+                      本月
+                    </button>
+                    <button type="button" className="pill-action-btn" onClick={() => shiftCalendarMonth(1)}>
+                      下个月 ›
+                    </button>
+                  </div>
+                </div>
+
+                {showMonthPicker && (
+                  <div className="calendar-ym-picker">
+                    <div className="calendar-year-bar">
+                      <button type="button" className="pill-action-btn" onClick={() => setCalYear((y) => y - 1)}>
+                        ‹ {calYear - 1}
+                      </button>
+                      <span className="calendar-year-label">{calYear} 年</span>
+                      <button type="button" className="pill-action-btn" onClick={() => setCalYear((y) => y + 1)}>
+                        {calYear + 1} ›
+                      </button>
+                    </div>
+                    <div className="calendar-month-grid">
+                      {Array.from({ length: 12 }, (_, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          className={`calendar-month-btn ${calMonth === idx ? 'active' : ''}`}
+                          onClick={() => {
+                            setCalMonth(idx)
+                            setShowMonthPicker(false)
+                          }}
+                        >
+                          {idx + 1}月
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="calendar-weekdays">
+                  {['一', '二', '三', '四', '五', '六', '日'].map((w) => (
+                    <span key={w} className="calendar-weekday-cell">周{w}</span>
+                  ))}
+                </div>
+
+                <div className="calendar-days-grid">
+                  {calendarCells.map((cell, idx) => {
+                    if (!cell) {
+                      return <div key={`blank-${idx}`} className="calendar-day-cell empty" />
+                    }
+                    const dayTasks = calendarTasksByDate.get(cell.dateKey) || []
+                    const hasOverdue = dayTasks.some((t) => new Date(t.dueDate).getTime() < nowMs)
+                    const isToday = cell.dateKey === todayDateKey
+                    const isSelected = selectedCalDate === cell.dateKey
+                    return (
+                      <button
+                        key={cell.dateKey}
+                        type="button"
+                        className={`calendar-day-cell ${isToday ? 'today' : ''} ${isSelected ? 'selected' : ''} ${dayTasks.length > 0 ? 'busy' : 'free'}`}
+                        onClick={() => setSelectedCalDate((prev) => (prev === cell.dateKey ? null : cell.dateKey))}
+                      >
+                        <div className="calendar-day-top">
+                          <span className="calendar-day-num">{cell.day}</span>
+                          {dayTasks.length > 0 && (
+                            <span className={`calendar-day-count ${hasOverdue ? 'overdue' : ''}`}>
+                              {dayTasks.length}
+                            </span>
+                          )}
+                        </div>
+                        {dayTasks.length > 0 && (
+                          <div className="calendar-day-preview">
+                            <span className={`cal-dot ${hasOverdue ? 'overdue' : ''}`} />
+                            <span className="cal-preview-title">{dayTasks[0].title}</span>
+                          </div>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              </section>
+
+              {selectedCalDate ? (
+                <section className="timeline-section">
+                  <div className="timeline-section-header">
+                    <span className="timeline-section-title">
+                      <span className={`status-dot ${selectedDayTasks.length > 0 ? 'tl-dot-today' : 'tl-dot-none'}`} />
+                      {formatDateWithWeekday(selectedCalDate)}
+                      <span className="timeline-section-hint">
+                        {selectedDayTasks.length > 0 ? `${selectedDayTasks.length} 项截止任务` : '当天暂无截止任务（空闲）'}
+                      </span>
+                    </span>
+                    <button type="button" className="pill-action-btn" onClick={() => setSelectedCalDate(null)}>
+                      查看全部
+                    </button>
+                  </div>
+                  {selectedDayTasks.length === 0 ? (
+                    <div className="empty-column-hint">这一天没有截止任务，时间很宽裕</div>
+                  ) : (
+                    <div className="timeline-items">
+                      {selectedDayTasks.map((task) => {
+                        const dueInfo = getDueStatus(task.dueDate, task.status, nowMs)
+                        const wechatInfo = getWechatBadgeInfo(task, nowMs)
+                        const proj = projectMap.get(task.projectId)
+                        return (
+                          <div key={task.id} className="timeline-row" onClick={() => setDrawerTask(task)}>
+                            <div className="timeline-row-left">
+                              <button
+                                type="button"
+                                className="status-check-btn"
+                                title="标记为已完成"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  moveTask(task.id, 'DONE')
+                                }}
+                              />
+                              <span className="card-title" style={{ marginBottom: 0 }}>
+                                {task.title}
+                              </span>
+                            </div>
+                            <div className="timeline-row-right">
+                              {proj && <span className="card-project-tag">{proj.icon} {proj.name}</span>}
+                              {wechatInfo && <span className={`wechat-badge ${wechatInfo.className}`} style={{ marginBottom: 0 }}>{wechatInfo.label}</span>}
+                              <span className={`due-badge due-${dueInfo.type}`}>{dueInfo.text}</span>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </section>
+              ) : timelineGroups.length === 0 ? (
+                <div className="empty-column-hint">当前筛选条件下无未完成任务</div>
               ) : (
                 timelineGroups.map((group) => (
                   <section key={group.key} className="timeline-section">
