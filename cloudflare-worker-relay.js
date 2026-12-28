@@ -17,6 +17,7 @@
  * - BARK_ICON               = (可选) 推送弹窗图标 URL，如 https://你的前端域名/actiduo-icon.png
  * - QWEATHER_API_KEY        = (可选) 和风天气 API Key（用于内地城市精准天气）
  * - QWEATHER_API_HOST       = (可选) 和风天气专属 API Host（如 xxxx.re.qweatherapi.com）
+ * - BACKEND_HEALTH_URL      = (可选) 后端保活探活地址（如 https://你的Render域名/），配合 Cron Triggers 防休眠
  */
 export default {
   async fetch(request, env) {
@@ -106,6 +107,18 @@ export default {
       body: JSON.stringify(body),
     });
     return new Response(await relayRes.text(), { status: relayRes.status });
+  },
+
+  // 定时探活入口：配合 Cloudflare Cron Triggers 在活跃时段保活 Render 后端（不查数据库，零额外 DB 消耗）
+  async scheduled(event, env, ctx) {
+    const healthUrl = (env.BACKEND_HEALTH_URL || '').trim();
+    if (!healthUrl) return;
+    ctx.waitUntil(
+      fetch(healthUrl, {
+        method: 'GET',
+        headers: { 'User-Agent': 'ActiDuo-KeepAlive/1.0' },
+      }).catch(() => null)
+    );
   },
 };
 
