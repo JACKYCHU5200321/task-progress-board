@@ -36,13 +36,13 @@ public class AiAssistantService {
     @Value("${ai.api-key:}")
     private String apiKey;
 
-    @Value("${ai.base-url:https://api.siliconflow.cn/v1/chat/completions}")
+    @Value("${ai.base-url:https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions}")
     private String baseUrl;
 
-    @Value("${ai.model:deepseek-ai/DeepSeek-V4.1-Flash}")
+    @Value("${ai.model:qwen3.8-flash}")
     private String model;
 
-    @Value("${ai.vision-model:Qwen/Qwen2.5-VL-72B-Instruct}")
+    @Value("${ai.vision-model:qwen4-max}")
     private String visionModel;
 
     public boolean isConfigured() {
@@ -389,7 +389,7 @@ public class AiAssistantService {
         );
         String primaryVision = (visionModel != null && !visionModel.isBlank())
                 ? visionModel.trim()
-                : "Qwen/Qwen2.5-VL-72B-Instruct";
+                : "qwen4-max";
         try {
             return executeCompletionRequest(Map.of(
                     "model", primaryVision,
@@ -400,7 +400,7 @@ public class AiAssistantService {
                     )
             ));
         } catch (Exception firstErr) {
-            String fallbackVision = "Qwen/Qwen2.5-VL-7B-Instruct";
+            String fallbackVision = "qwen3.8-flash";
             if (primaryVision.equals(fallbackVision)) {
                 throw firstErr;
             }
