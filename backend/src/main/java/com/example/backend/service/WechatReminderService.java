@@ -399,7 +399,7 @@ public class WechatReminderService {
                     ? ",\"icon\":\"" + escapeJson(barkIcon.trim()) + "\""
                     : "";
             String json = String.format(
-                    "{\"title\":\"%s\",\"body\":\"%s\",\"group\":\"ActiDuo\"%s}",
+                    "{\"title\":\"%s\",\"body\":\"%s\",\"group\":\"ActiDuo\",\"level\":\"timeSensitive\",\"badge\":1,\"isArchive\":\"1\"%s}",
                     escapeJson(title), escapeJson(body), iconPart);
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint))

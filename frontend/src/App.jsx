@@ -380,6 +380,10 @@ function App() {
   const [briefingLoading, setBriefingLoading] = useState(false)
   const [briefingSaving, setBriefingSaving] = useState(false)
   const [homeAiPrompt, setHomeAiPrompt] = useState('')
+  const [homeImageDataUrl, setHomeImageDataUrl] = useState('')
+  const [homeImageName, setHomeImageName] = useState('')
+  const [pendingParsedTasks, setPendingParsedTasks] = useState([])
+  const [confirmingTasks, setConfirmingTasks] = useState(false)
   const [aiLoading, setAiLoading] = useState(false)
   const [aiBreakdownLoading, setAiBreakdownLoading] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -403,6 +407,7 @@ function App() {
 
   const searchInputRef = useRef(null)
   const newTaskInputRef = useRef(null)
+  const homeImageInputRef = useRef(null)
 
   /** 弹出底部轻提示（3.2 秒后自动消失） */
   const showToast = (msg) => {
@@ -773,40 +778,142 @@ function App() {
     }
   }
 
-  // ---------- 4. AI 助手与数据备份 ----------
+  // ---------- 4. AI 助手、拍照识图与数据备份 ----------
 
-  /** 首页自然语言批量创建任务并预约提醒 */
+  /** 浏览器本地将照片等比压缩至最大 1280px JPEG Base64（不占云端存储、加快移动端上传） */
+  const compressImageFile = (file) =>
+    new Promise((resolve, reject) => {
+      if (!file || !file.type.startsWith('image/')) {
+        reject(new Error('请选择有效的图片文件'))
+        return
+      }
+      const reader = new FileReader()
+      reader.onerror = () => reject(new Error('读取图片失败'))
+      reader.onload = () => {
+        const img = new Image()
+        img.onerror = () => reject(new Error('无法解码该图片格式'))
+        img.onload = () => {
+          const maxEdge = 1280
+          let { width, height } = img
+          if (width > maxEdge || height > maxEdge) {
+            if (width >= height) {
+              height = Math.round((height * maxEdge) / width)
+              width = maxEdge
+            } else {
+              width = Math.round((width * maxEdge) / height)
+              height = maxEdge
+            }
+          }
+          const canvas = document.createElement('canvas')
+          canvas.width = width
+          canvas.height = height
+          const ctx = canvas.getContext('2d')
+          ctx.drawImage(img, 0, 0, width, height)
+          resolve(canvas.toDataURL('image/jpeg', 0.84))
+        }
+        img.src = reader.result
+      }
+      reader.readAsDataURL(file)
+    })
+
+  const handleSelectHomeImage = async (file) => {
+    if (!file) return
+    setError('')
+    try {
+      const dataUrl = await compressImageFile(file)
+      setHomeImageDataUrl(dataUrl)
+      setHomeImageName(file.name || '已选图片')
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const handleHomePaste = (e) => {
+    const items = e.clipboardData?.items
+    if (!items) return
+    for (const item of items) {
+      if (item.type && item.type.startsWith('image/')) {
+        const file = item.getAsFile()
+        if (file) {
+          e.preventDefault()
+          handleSelectHomeImage(file)
+          showToast('已粘贴截图，点击解析即可提取日程')
+          break
+        }
+      }
+    }
+  }
+
+  /** 第一步：解析文字或照片（电影票/车票/预约单等），展开可编辑确认预览卡 */
   const handleHomeAiCreate = async (e) => {
     e.preventDefault()
-    if (!homeAiPrompt.trim()) return
+    if (!homeAiPrompt.trim() && !homeImageDataUrl) return
     setError('')
     setAiLoading(true)
     try {
+      const payload = {}
+      if (homeAiPrompt.trim()) payload.prompt = homeAiPrompt.trim()
+      if (homeImageDataUrl) payload.image = homeImageDataUrl
+
       const parseRes = await fetch(`${API_URL}/ai/parse-task`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: homeAiPrompt.trim() }),
+        body: JSON.stringify(payload),
       })
       const data = await parseRes.json()
       if (!parseRes.ok) throw new Error(data.error || 'AI 解析失败')
 
       const parsedList = Array.isArray(data.tasks) ? data.tasks : [data]
-      if (parsedList.length === 0) throw new Error('未能识别出有效任务，请换一种表达试试')
+      if (parsedList.length === 0) throw new Error('未能识别出有效任务，请补充说明或换一张清晰图片')
 
+      const defaultProjId = projects[0]?.id || ''
+      const drafts = parsedList.map((item, idx) => ({
+        _uid: `${Date.now()}-${idx}`,
+        title: item.title || homeAiPrompt.trim() || '新日程',
+        description: item.description || '',
+        dueDate: item.dueDate || '',
+        wechatRemindAt: item.wechatRemindAt || '',
+        projectId: item.projectId || defaultProjId,
+      }))
+      setPendingParsedTasks(drafts)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setAiLoading(false)
+    }
+  }
+
+  const updatePendingTaskField = (uid, field, value) => {
+    setPendingParsedTasks((prev) =>
+      prev.map((item) => (item._uid === uid ? { ...item, [field]: value } : item))
+    )
+  }
+
+  const removePendingTask = (uid) => {
+    setPendingParsedTasks((prev) => prev.filter((item) => item._uid !== uid))
+  }
+
+  /** 第二步：确认预览卡修改无误后，正式批量写入看板并预约云端提醒 */
+  const handleConfirmParsedTasks = async () => {
+    if (pendingParsedTasks.length === 0) return
+    setError('')
+    setConfirmingTasks(true)
+    try {
       const createdList = []
-      for (const parsed of parsedList) {
-        const targetProjectId = parsed.projectId || projects[0]?.id
+      for (const draft of pendingParsedTasks) {
+        if (!draft.title.trim()) continue
+        const targetProjectId = Number(draft.projectId) || projects[0]?.id
         if (!targetProjectId) throw new Error('请先在看板创建一个项目')
 
         const createRes = await fetch(`${API_URL}/tasks`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            title: parsed.title || homeAiPrompt.trim(),
-            description: parsed.description || null,
+            title: draft.title.trim(),
+            description: draft.description.trim() || null,
             status: 'TODO',
-            dueDate: parsed.dueDate || null,
-            wechatRemindAt: parsed.wechatRemindAt || null,
+            dueDate: draft.dueDate || null,
+            wechatRemindAt: draft.wechatRemindAt || null,
             emailRemindAt: null,
             projectId: targetProjectId,
           }),
@@ -815,28 +922,28 @@ function App() {
         createdList.push(await createRes.json())
       }
 
+      if (createdList.length === 0) throw new Error('任务标题不能为空')
       setTasks((prev) => [...prev, ...createdList])
+      setPendingParsedTasks([])
       setHomeAiPrompt('')
+      setHomeImageDataUrl('')
+      setHomeImageName('')
+
       const scheduledCount = createdList.filter((t) => t.wechatRemindStatus === 'SCHEDULED').length
-      const queuedCount = createdList.filter((t) => t.wechatRemindStatus === 'QUEUED_LOCAL').length
       if (createdList.length === 1) {
         const only = createdList[0]
         showToast(
           only.wechatRemindStatus === 'SCHEDULED'
-            ? `✨ 已创建「${only.title}」并预约云端提醒（微信 + Bark）`
-            : only.wechatRemindStatus === 'QUEUED_LOCAL'
-              ? `✨ 已创建「${only.title}」（>7天远期排期，临近自动入云）`
-              : `✨ 已由 ActiDuo AI 创建任务「${only.title}」`
+            ? `已创建「${only.title}」并排入云端提醒队列`
+            : `已创建任务「${only.title}」`
         )
       } else {
-        showToast(
-          `✨ 已创建 ${createdList.length} 条任务（${scheduledCount} 条已入云端${queuedCount > 0 ? `，${queuedCount} 条>7天远期排期` : ''}）`
-        )
+        showToast(`已创建 ${createdList.length} 项任务（${scheduledCount} 项已预约云端提醒）`)
       }
     } catch (err) {
       setError(err.message)
     } finally {
-      setAiLoading(false)
+      setConfirmingTasks(false)
     }
   }
 
@@ -1406,21 +1513,58 @@ function App() {
                   <input
                     type="text"
                     className="home-ai-input"
-                    placeholder="例：明晚 8 点健身，提前 1 小时提醒；周六看演出..."
+                    placeholder={homeImageDataUrl ? '可补充一句说明（如：提前 1.5 小时提醒），或直接点右侧解析...' : '输入日程或粘贴票据截图，支持右侧拍照/传图识别...'}
                     value={homeAiPrompt}
                     onChange={(e) => setHomeAiPrompt(e.target.value)}
+                    onPaste={handleHomePaste}
                   />
-                  <button type="submit" className="primary-btn" disabled={aiLoading || !homeAiPrompt.trim()}>
-                    {aiLoading ? '解析中...' : '解析并创建'}
+                  <input
+                    ref={homeImageInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      if (f) handleSelectHomeImage(f)
+                      e.target.value = ''
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="pill-action-btn home-upload-btn"
+                    title="拍照或上传票据/预约截图"
+                    onClick={() => homeImageInputRef.current?.click()}
+                  >
+                    📷 识图
+                  </button>
+                  <button type="submit" className="primary-btn" disabled={aiLoading || (!homeAiPrompt.trim() && !homeImageDataUrl)}>
+                    {aiLoading ? '解析中...' : '解析预览'}
                   </button>
                 </form>
+
+                {homeImageDataUrl && (
+                  <div className="home-image-preview-bar">
+                    <img src={homeImageDataUrl} alt="待解析图片" className="home-image-thumb" />
+                    <span className="home-image-name">{homeImageName || '已选票据/图片'}</span>
+                    <button
+                      type="button"
+                      className="pill-action-btn"
+                      onClick={() => {
+                        setHomeImageDataUrl('')
+                        setHomeImageName('')
+                      }}
+                    >
+                      移除图片
+                    </button>
+                  </div>
+                )}
 
                 <div className="home-ai-examples">
                   <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>快捷示例：</span>
                   {[
-                    '明晚8点交数据库作业，提前1小时微信提醒我',
-                    '12月1日早上10点团队周会，9点半提醒，放到全栈看板',
-                    '后天晚上去健身房练腿，提前30分钟提醒',
+                    '明晚8点交数据库作业，提前1小时提醒',
+                    '12月30日早上10点团队周会，9点半提醒',
+                    '后天晚上7点去健身房练腿',
                   ].map((example) => (
                     <button
                       key={example}
@@ -1433,6 +1577,108 @@ function App() {
                   ))}
                 </div>
               </section>
+
+              {pendingParsedTasks.length > 0 && (
+                <section className="parsed-preview-card">
+                  <div className="parsed-preview-header">
+                    <div>
+                      <h3>待确认日程（{pendingParsedTasks.length}）</h3>
+                      <p>核对或微调下方信息，点击「确认创建」后正式写入看板并预约云端提醒。</p>
+                    </div>
+                  </div>
+
+                  <div className="parsed-draft-list">
+                    {pendingParsedTasks.map((draft, idx) => (
+                      <div key={draft._uid} className="parsed-draft-item">
+                        <div className="parsed-draft-row-top">
+                          <input
+                            type="text"
+                            className="drawer-input parsed-title-input"
+                            placeholder="事项标题"
+                            value={draft.title}
+                            onChange={(e) => updatePendingTaskField(draft._uid, 'title', e.target.value)}
+                          />
+                          <select
+                            className="project-select parsed-project-select"
+                            value={draft.projectId}
+                            onChange={(e) => updatePendingTaskField(draft._uid, 'projectId', Number(e.target.value))}
+                          >
+                            {projects.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.icon} {p.name}
+                              </option>
+                            ))}
+                          </select>
+                          {pendingParsedTasks.length > 1 && (
+                            <button
+                              type="button"
+                              className="pill-action-btn"
+                              title={`移除第 ${idx + 1} 项`}
+                              onClick={() => removePendingTask(draft._uid)}
+                            >
+                              移除
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="parsed-draft-time-row">
+                          <DateTimePicker
+                            label="截止"
+                            value={draft.dueDate}
+                            onChange={(val) => updatePendingTaskField(draft._uid, 'dueDate', val)}
+                            nowMs={nowMs}
+                            presets={[
+                              { label: '今晚 20:00', getValue: () => getPresetDate('tonight20') },
+                              { label: '明早 09:00', getValue: () => getPresetDate('tomorrow9') },
+                              { label: '3天后', getValue: () => getPresetDate('plus3d') },
+                            ]}
+                          />
+                          <DateTimePicker
+                            label="云端提醒"
+                            value={draft.wechatRemindAt}
+                            onChange={(val) => updatePendingTaskField(draft._uid, 'wechatRemindAt', val)}
+                            nowMs={nowMs}
+                            presets={[
+                              { label: '+10分钟', getValue: () => getPresetDate('plus10m') },
+                              { label: '明早 09:00', getValue: () => getPresetDate('tomorrow9') },
+                              ...(draft.dueDate
+                                ? [{ label: '截止前 1h', getValue: () => getPresetDate('before1h', draft.dueDate) }]
+                                : []),
+                            ]}
+                          />
+                        </div>
+
+                        <input
+                          type="text"
+                          className="drawer-input parsed-desc-input"
+                          placeholder="备注（可选，如：地点：英皇戏院 ｜ 座位：3号厅 F排08座）"
+                          value={draft.description}
+                          onChange={(e) => updatePendingTaskField(draft._uid, 'description', e.target.value)}
+                        />
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="parsed-preview-footer">
+                    <button
+                      type="button"
+                      className="pill-action-btn"
+                      disabled={confirmingTasks}
+                      onClick={() => setPendingParsedTasks([])}
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      disabled={confirmingTasks}
+                      onClick={handleConfirmParsedTasks}
+                    >
+                      {confirmingTasks ? '创建中...' : `确认创建${pendingParsedTasks.length > 1 ? `（${pendingParsedTasks.length} 项）` : ''}`}
+                    </button>
+                  </div>
+                </section>
+              )}
 
               <section className="bento-strip">
                 <div className="bento-card clickable" onClick={() => navigateTo('board', '/board')}>

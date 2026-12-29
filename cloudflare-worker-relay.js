@@ -328,6 +328,9 @@ async function sendBark(env, title, body, fallbackUrl, fallbackIcon) {
     title: title || 'ActiDuo 提醒',
     body: body || '',
     group: 'ActiDuo',
+    level: 'timeSensitive',
+    badge: 1,
+    isArchive: '1',
   };
   if (icon) {
     payload.icon = icon;

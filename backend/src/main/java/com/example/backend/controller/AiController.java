@@ -43,19 +43,26 @@ public class AiController {
     }
 
     /**
-     * 自然语言批量解析任务：支持从一句话中拆解出 1 至多条任务及其各自时间。
+     * 自然语言 / 拍照图片批量解析任务：支持纯文本、纯图片（电影票/车票/预约单等）或图文结合解析。
      *
-     * @param req 请求体，包含 {@code prompt} 字段
+     * @param req 请求体，包含可选的 {@code prompt} 与可选的 {@code image}（Base64 Data URL）
      * @return 解析后的任务列表 {@code { "tasks": [...] }}
      */
     @PostMapping("/parse-task")
     public ResponseEntity<?> parseTask(@RequestBody Map<String, String> req) {
         String prompt = req.get("prompt");
-        if (prompt == null || prompt.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("error", "请输入任务描述"));
+        String image = req.get("image");
+        boolean hasPrompt = prompt != null && !prompt.isBlank();
+        boolean hasImage = image != null && !image.isBlank();
+        if (!hasPrompt && !hasImage) {
+            return ResponseEntity.badRequest().body(Map.of("error", "请输入任务描述或上传图片"));
         }
         try {
-            return ResponseEntity.ok(Map.of("tasks", aiAssistantService.parseTasks(prompt.trim(), projectRepository.findAll())));
+            return ResponseEntity.ok(Map.of("tasks", aiAssistantService.parseTasks(
+                    hasPrompt ? prompt.trim() : "",
+                    hasImage ? image.trim() : null,
+                    projectRepository.findAll()
+            )));
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body(Map.of("error", "AI 解析失败：" + e.getMessage()));
         }

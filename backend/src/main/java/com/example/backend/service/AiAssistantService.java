@@ -42,6 +42,9 @@ public class AiAssistantService {
     @Value("${ai.model:deepseek-ai/DeepSeek-V4.1-Flash}")
     private String model;
 
+    @Value("${ai.vision-model:Qwen/Qwen2.5-VL-72B-Instruct}")
+    private String visionModel;
+
     public boolean isConfigured() {
         return apiKey != null && !apiKey.isBlank();
     }
@@ -51,50 +54,137 @@ public class AiAssistantService {
     }
 
     /**
-     * 将自然语言拆解为 1 至多个结构化任务对象（支持批量输入，如用分号隔开多件事）。
-     *
-     * @param prompt   用户输入的自然语言指令
-     * @param projects 当前工作区所有项目列表（用于 AI 自动匹配归属项目）
-     * @return 解析后的任务字典列表
+     * 将自然语言或票据/截图拆解为 1 至多个标准化任务对象（统一标题、结构化备注与智能默认提醒时间）。
      */
     public List<Map<String, Object>> parseTasks(String prompt, List<Project> projects) {
+        return parseTasks(prompt, null, projects);
+    }
+
+    public List<Map<String, Object>> parseTasks(String prompt, String imageDataUrl, List<Project> projects) {
         if (!isConfigured()) {
             throw new IllegalStateException("未配置 ai.api-key");
         }
 
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
+        String[] cnWeek = {"", "周一", "周二", "周三", "周四", "周五", "周六", "周日"};
+        StringBuilder calendarRef = new StringBuilder();
+        DateTimeFormatter dayFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+        for (int i = 0; i < 14; i++) {
+            LocalDateTime d = now.plusDays(i);
+            String prefix = i == 0 ? "今天" : (i == 1 ? "明天" : (i == 2 ? "后天" : ("+" + i + "天")));
+            if (i > 0) calendarRef.append("，");
+            calendarRef.append(prefix).append("=").append(d.format(dayFmt))
+                    .append("(").append(cnWeek[d.getDayOfWeek().getValue()]).append(")");
+        }
+
         String projectListText = projects.stream()
                 .map(p -> p.getId() + ":" + p.getName())
                 .collect(Collectors.joining(", "));
 
         String systemPrompt = """
-                你是 ActiDuo 任务看板智能解析助手。当前本地时间是 %s（星期%s）。
+                你是 ActiDuo 日程与票据结构化解析引擎。
+                当前精确北京时间：%s（%s）。
+                未来14天公历对照表：[%s]。
                 可用项目列表（id:名称）：[%s]。
-                用户可能会在一句话里写 1 个或多个独立的任务/日程（常用分号、句号、换行或不同日期分隔）。
-                请拆分成对应数量的独立任务，并严格返回一个合法的 JSON 数组（不要输出任何 markdown 代码块或多余解释），数组每个元素包含以下字段：
-                - title: 简明任务标题（字符串）
-                - description: 该条任务自己的补充备注细节（字符串或 null，不要把其他独立任务塞进备注里）
-                - dueDate: 该条任务的截止/发生时间，格式 yyyy-MM-dd'T'HH:mm（如未提及具体时间点但提及日期，默认 09:00；完全未提及则为 null）
-                - wechatRemindAt: 该条任务的微信提醒时间，格式 yyyy-MM-dd'T'HH:mm（如未提及则为 null）
-                - projectId: 最匹配的项目数字 ID（无法判断则选第一个项目 ID，没有项目则为 null）
-                """.formatted(now.format(FMT), now.getDayOfWeek().getValue(), projectListText);
 
-        String raw = callChatCompletion(systemPrompt, prompt);
+                请从用户的文字描述或上传的图片（如电影票、演出票、车票机票、预约单、活动海报、聊天截图）中提取 1 个或多个独立日程，并严格只输出一个合法 JSON 数组（禁止输出 markdown 代码块或任何解释文字）。
+                数组每个对象必须遵循以下【统一输出规范】：
+                1. "title"（字符串，必填）：
+                   - 剔除“明天/晚上8点/记得提醒我/去”等时间与口语冗余，统一提炼为干净精炼的「核心事项名称」。
+                   - 示例："看电影《破·地狱》"、"健身房练腿"、"团队周会"、"深圳港大医院洗牙"。
+                2. "description"（字符串或 null）：
+                   - 若图片或文字包含具体场地、座位、场次、取票码、预约号或明确注意事项，严格按固定键值与 ` ｜ ` 分隔拼接（仅保留实际存在的项，绝不编造）：
+                     例如："地点：英皇戏院 ｜ 座位：3号厅 F排08座" 或 "地点：深圳港大医院 ｜ 凭证：预约号 8821"。
+                   - 若普通一句话日程没有任何额外场地或细节，必须输出 null（严禁复读标题，严禁自行编造“记得带水杯”之类的废话）。
+                3. "dueDate"（字符串或 null，格式严格为 yyyy-MM-dd'T'HH:mm）：
+                   - 事项开始/开场/发车/截止时间（电影票/车票/预约单取开场或发车时间）。
+                   - 若只提到日期未提具体几点，默认设为当天 09:00；完全未提日期则为 null。
+                4. "wechatRemindAt"（字符串或 null，格式严格为 yyyy-MM-dd'T'HH:mm）：
+                   - 若用户明确说了提醒时间（如“提前2小时提醒”“明早9点提醒”），严格按用户指定计算；
+                   - 若用户明确写“不提醒/不用提醒”，输出 null；
+                   - 若用户未提及提醒时间但有明确的 dueDate，请按统一规则自动推算默认提醒时间：
+                     • 航班 / 高铁 / 火车出行：比 dueDate 提前 2 小时；
+                     • 看电影 / 演出 / 聚餐 / 健身 / 剪发 / 医院看诊等需出门事项：比 dueDate 提前 1 小时；
+                     • 线上会议 / 交作业报告 / 抢票 / 打电话等节点事项：比 dueDate 提前 30 分钟；
+                     • 纯日期型事项（dueDate 为 09:00 且无具体时刻）：设为当天 09:00。
+                5. "projectId"（数字或 null）：
+                   - 从可用项目列表中匹配最贴切的数字 ID；无法判断则选第一个项目 ID；列表为空则为 null。
+                """.formatted(
+                now.format(FMT),
+                cnWeek[now.getDayOfWeek().getValue()],
+                calendarRef,
+                projectListText
+        );
+
+        boolean hasImage = imageDataUrl != null && !imageDataUrl.isBlank();
+        String userText = (prompt == null || prompt.isBlank())
+                ? "请识别这张图片中的票据或日程信息，按统一规范提取任务并自动推算提醒时间。"
+                : prompt;
+
+        String raw = hasImage
+                ? callVisionChatCompletion(systemPrompt, userText, imageDataUrl)
+                : callChatCompletion(systemPrompt, userText, 0.1);
         String json = stripCodeFences(raw);
 
         List<Map<String, Object>> results = new ArrayList<>();
         for (String objJson : splitJsonObjects(json)) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("title", extractJsonString(objJson, "title"));
-            item.put("description", extractJsonString(objJson, "description"));
-            item.put("dueDate", extractJsonString(objJson, "dueDate"));
-            item.put("wechatRemindAt", extractJsonString(objJson, "wechatRemindAt"));
-            item.put("projectId", extractJsonLong(objJson, "projectId"));
-            if (item.get("title") != null) {
-                results.add(item);
+            String title = extractJsonString(objJson, "title");
+            if (title == null || title.isBlank()) {
+                continue;
             }
+            String description = extractJsonString(objJson, "description");
+            String dueDate = normalizeParsedDateTime(extractJsonString(objJson, "dueDate"));
+            String remindAt = normalizeParsedDateTime(extractJsonString(objJson, "wechatRemindAt"));
+            remindAt = adjustPastReminderIfDueFuture(dueDate, remindAt, now);
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("title", title.trim());
+            item.put("description", (description != null && !description.isBlank()) ? description.trim() : null);
+            item.put("dueDate", dueDate);
+            item.put("wechatRemindAt", remindAt);
+            item.put("projectId", extractJsonLong(objJson, "projectId"));
+            results.add(item);
         }
         return results;
+    }
+
+    private String normalizeParsedDateTime(String raw) {
+        if (raw == null || raw.isBlank() || "null".equalsIgnoreCase(raw.trim())) {
+            return null;
+        }
+        String cleaned = raw.trim().replace(' ', 'T');
+        if (cleaned.length() >= 16) {
+            cleaned = cleaned.substring(0, 16);
+        }
+        try {
+            LocalDateTime.parse(cleaned, FMT);
+            return cleaned;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 若事项本身尚未开始（dueDate > now），但自动提前 1 小时算出的提醒时间已早于当前时刻，
+     * 自动修正为开始前 10 分钟（或当前时间 +3 分钟），避免创建出已过期的无效提醒。
+     */
+    private String adjustPastReminderIfDueFuture(String dueDateStr, String remindAtStr, LocalDateTime now) {
+        if (remindAtStr == null || dueDateStr == null) {
+            return remindAtStr;
+        }
+        try {
+            LocalDateTime due = LocalDateTime.parse(dueDateStr, FMT);
+            LocalDateTime rem = LocalDateTime.parse(remindAtStr, FMT);
+            if (due.isAfter(now.plusMinutes(3)) && !rem.isAfter(now)) {
+                LocalDateTime candidate = due.minusMinutes(10);
+                if (!candidate.isAfter(now)) {
+                    candidate = now.plusMinutes(3);
+                }
+                return candidate.isBefore(due) ? candidate.format(FMT) : now.plusMinutes(2).format(FMT);
+            }
+        } catch (Exception ignored) {
+        }
+        return remindAtStr;
     }
 
     /**
@@ -272,17 +362,62 @@ public class AiAssistantService {
     /**
      * 通用 OpenAI 兼容协议 Chat Completions 调用封装。
      */
-    @SuppressWarnings("unchecked")
     private String callChatCompletion(String systemPrompt, String userPrompt) {
+        return callChatCompletion(systemPrompt, userPrompt, 0.2);
+    }
+
+    @SuppressWarnings("unchecked")
+    private String callChatCompletion(String systemPrompt, String userPrompt, double temperature) {
         Map<String, Object> body = Map.of(
                 "model", model,
-                "temperature", 0.2,
+                "temperature", temperature,
                 "messages", List.of(
                         Map.of("role", "system", "content", systemPrompt),
                         Map.of("role", "user", "content", userPrompt)
                 )
         );
+        return executeCompletionRequest(body);
+    }
 
+    /**
+     * 多模态视觉模型调用封装（用于识别电影票、车票、预约截图等）；若首选视觉模型不可用则自动降级备用视觉模型。
+     */
+    private String callVisionChatCompletion(String systemPrompt, String userPrompt, String imageDataUrl) {
+        List<Map<String, Object>> userContent = List.of(
+                Map.of("type", "image_url", "image_url", Map.of("url", imageDataUrl)),
+                Map.of("type", "text", "text", userPrompt)
+        );
+        String primaryVision = (visionModel != null && !visionModel.isBlank())
+                ? visionModel.trim()
+                : "Qwen/Qwen2.5-VL-72B-Instruct";
+        try {
+            return executeCompletionRequest(Map.of(
+                    "model", primaryVision,
+                    "temperature", 0.1,
+                    "messages", List.of(
+                            Map.of("role", "system", "content", systemPrompt),
+                            Map.of("role", "user", "content", userContent)
+                    )
+            ));
+        } catch (Exception firstErr) {
+            String fallbackVision = "Qwen/Qwen2.5-VL-7B-Instruct";
+            if (primaryVision.equals(fallbackVision)) {
+                throw firstErr;
+            }
+            log.warn("首选视觉模型 {} 调用失败，尝试备用模型 {}: {}", primaryVision, fallbackVision, firstErr.getMessage());
+            return executeCompletionRequest(Map.of(
+                    "model", fallbackVision,
+                    "temperature", 0.1,
+                    "messages", List.of(
+                            Map.of("role", "system", "content", systemPrompt),
+                            Map.of("role", "user", "content", userContent)
+                    )
+            ));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private String executeCompletionRequest(Map<String, Object> body) {
         String cleanKey = apiKey.trim().replaceFirst("(?i)^Bearer\\s+", "");
         Map<String, Object> response = restClient.post()
                 .uri(baseUrl.trim())
