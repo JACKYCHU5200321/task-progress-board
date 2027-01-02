@@ -2,11 +2,18 @@
  * ActiDuo 主应用组件
  * 包含：前端路由、自定义日历时间选择器、任务 CRUD 与云端提醒同步、AI 助手交互。
  */
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import './App.css'
+import {
+  apiFetch,
+  clearStoredAccessToken,
+  setStoredAccessToken,
+  setUnauthorizedHandler,
+} from './api'
+import LockScreen from './components/LockScreen'
+import ProjectEditModal from './components/ProjectEditModal'
+import TrashModal from './components/TrashModal'
 
-/** 后端 REST API 基础地址（本地默认 localhost:8080，云端部署时通过 VITE_API_URL 注入） */
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080/api'
 /** 新建项目时自动轮换的默认图标 */
 const PROJECT_ICONS = ['📁', '🚀', '✨', '🎯', '🧩', '📌', '⚡', '🌱']
 
@@ -391,6 +398,17 @@ function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('actiduo-theme') || 'light')
 
   const [drawerTask, setDrawerTask] = useState(null)
+  const [editingProject, setEditingProject] = useState(null)
+  const [trashOpen, setTrashOpen] = useState(false)
+  const [trashLoading, setTrashLoading] = useState(false)
+  const [trashData, setTrashData] = useState({ projects: [], tasks: [] })
+  const [importingBackup, setImportingBackup] = useState(false)
+  const [authState, setAuthState] = useState({
+    checked: false,
+    authRequired: false,
+    authenticated: false,
+    reason: '',
+  })
   const [draggingTaskId, setDraggingTaskId] = useState(null)
   const [dragOverCol, setDragOverCol] = useState(null)
 
@@ -408,6 +426,7 @@ function App() {
   const searchInputRef = useRef(null)
   const newTaskInputRef = useRef(null)
   const homeImageInputRef = useRef(null)
+  const backupImportInputRef = useRef(null)
 
   /** 弹出底部轻提示（3.2 秒后自动消失） */
   const showToast = (msg) => {
@@ -426,7 +445,7 @@ function App() {
     return () => clearInterval(timer)
   }, [])
 
-  /** 注册全局快捷键：⌘K/Ctrl+K 搜索，N 新建任务，Esc 关闭详情弹窗 */
+  /** 注册全局快捷键：⌘K/Ctrl+K 搜索，N 新建任务，Esc 关闭浮层与弹窗 */
   useEffect(() => {
     const onKeyDown = (e) => {
       const tag = document.activeElement?.tagName
@@ -439,40 +458,136 @@ function App() {
         newTaskInputRef.current?.focus()
       } else if (e.key === 'Escape') {
         setDrawerTask(null)
+        setEditingProject(null)
+        setTrashOpen(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  /** 页面首次挂载时并行拉取项目、任务、提醒配置与 AI 状态 */
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const [projRes, taskRes, cfgRes, aiRes, briefRes] = await Promise.all([
-          fetch(`${API_URL}/projects`),
-          fetch(`${API_URL}/tasks`),
-          fetch(`${API_URL}/tasks/reminder-config`),
-          fetch(`${API_URL}/ai/status`),
-          fetch(`${API_URL}/ai/briefing/config`),
-        ])
-        if (!projRes.ok || !taskRes.ok) throw new Error('加载数据失败，请确认后端已启动')
-        const projData = await projRes.json()
-        const taskData = await taskRes.json()
-        if (cfgRes.ok) setReminderConfig(await cfgRes.json())
-        if (aiRes.ok) setAiStatus(await aiRes.json())
-        if (briefRes.ok) setBriefingConfig(await briefRes.json())
-        setProjects(projData)
-        setTasks(taskData)
-        if (projData.length > 0) setNewProjectForTask(String(projData[0].id))
-      } catch (err) {
-        setError(err.message)
-      } finally {
-        setLoading(false)
-      }
+  /** 仅刷新活跃项目与任务列表（用于恢复、导入备份后同步） */
+  const refreshActiveLists = useCallback(async () => {
+    const [projRes, taskRes] = await Promise.all([apiFetch('/projects'), apiFetch('/tasks')])
+    if (!projRes.ok || !taskRes.ok) {
+      if (projRes.status === 401 || taskRes.status === 401) return
+      throw new Error('同步项目与任务列表失败')
     }
-    load()
+    const projData = await projRes.json()
+    const taskData = await taskRes.json()
+    setProjects(projData)
+    setTasks(taskData)
+    setNewProjectForTask((prev) => {
+      if (prev && projData.some((p) => String(p.id) === String(prev))) return prev
+      return projData.length > 0 ? String(projData[0].id) : ''
+    })
   }, [])
+
+  /** 并行拉取完整工作区数据 */
+  const loadWorkspaceData = useCallback(async () => {
+    setError('')
+    setLoading(true)
+    try {
+      const [projRes, taskRes, cfgRes, aiRes, briefRes] = await Promise.all([
+        apiFetch('/projects'),
+        apiFetch('/tasks'),
+        apiFetch('/tasks/reminder-config'),
+        apiFetch('/ai/status'),
+        apiFetch('/ai/briefing/config'),
+      ])
+      if (projRes.status === 401 || taskRes.status === 401) {
+        return
+      }
+      if (!projRes.ok || !taskRes.ok) throw new Error('加载数据失败，请确认后端已启动')
+      const projData = await projRes.json()
+      const taskData = await taskRes.json()
+      if (cfgRes.ok) setReminderConfig(await cfgRes.json())
+      if (aiRes.ok) setAiStatus(await aiRes.json())
+      if (briefRes.ok) setBriefingConfig(await briefRes.json())
+      setProjects(projData)
+      setTasks(taskData)
+      if (projData.length > 0) setNewProjectForTask(String(projData[0].id))
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  /** 注册全局 401 锁定处理函数 */
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setDrawerTask(null)
+      setEditingProject(null)
+      setTrashOpen(false)
+      setLoading(false)
+      setAuthState({
+        checked: true,
+        authRequired: true,
+        authenticated: false,
+        reason: '访问口令已失效或未通过验证，请重新解锁',
+      })
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [])
+
+  /** 页面首次挂载时先检查 /api/auth/status，免密时零打扰直接进入工作区 */
+  useEffect(() => {
+    let active = true
+    const bootstrap = async () => {
+      try {
+        const res = await apiFetch('/auth/status', { skipAuthLock: true })
+        if (!active) return
+        if (res.ok) {
+          const data = await res.json()
+          const authRequired = Boolean(data.authRequired)
+          const authenticated = !authRequired || Boolean(data.authenticated)
+          setAuthState({ checked: true, authRequired, authenticated, reason: '' })
+          if (authenticated) {
+            await loadWorkspaceData()
+          } else {
+            setLoading(false)
+          }
+          return
+        }
+      } catch {
+        // 回退至直接加载数据，让统一错误提示接管
+      }
+      if (!active) return
+      setAuthState({ checked: true, authRequired: false, authenticated: true, reason: '' })
+      await loadWorkspaceData()
+    }
+    bootstrap()
+    return () => {
+      active = false
+    }
+  }, [loadWorkspaceData])
+
+  /** 校验访问口令并解锁工作区 */
+  const handleVerifyAccessToken = async (token) => {
+    const res = await apiFetch('/auth/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+      skipAuthLock: true,
+    })
+    if (!res.ok) return false
+    const data = await res.json().catch(() => ({}))
+    if (!data.valid) return false
+    setStoredAccessToken(token)
+    setAuthState({ checked: true, authRequired: true, authenticated: true, reason: '' })
+    await loadWorkspaceData()
+    return true
+  }
+
+  /** 手动锁定工作区（清除本地保存的口令并返回锁屏页） */
+  const handleLockWorkspace = () => {
+    clearStoredAccessToken()
+    setDrawerTask(null)
+    setEditingProject(null)
+    setTrashOpen(false)
+    setAuthState({ checked: true, authRequired: true, authenticated: false, reason: '' })
+  }
 
   // ---------- 2.5 派生计算数据（按项目、搜索词、时间轴分组过滤） ----------
 
@@ -670,7 +785,7 @@ function App() {
     setError('')
     try {
       const icon = PROJECT_ICONS[projects.length % PROJECT_ICONS.length]
-      const res = await fetch(`${API_URL}/projects`, {
+      const res = await apiFetch('/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: newProjectName.trim(), icon }),
@@ -687,6 +802,26 @@ function App() {
     }
   }
 
+  /** 更新项目名称与图标（PUT /api/projects/{id}） */
+  const handleUpdateProject = async (projectId, payload) => {
+    setError('')
+    try {
+      const res = await apiFetch(`/projects/${projectId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      if (!res.ok) throw new Error('更新项目失败')
+      const saved = await res.json()
+      setProjects((prev) => prev.map((p) => (p.id === projectId ? saved : p)))
+      showToast(`已更新项目「${saved.name}」`)
+      return true
+    } catch (err) {
+      setError(err.message)
+      return false
+    }
+  }
+
   /** 手动创建新任务（若设置了微信提醒时间，后端会同步向云端预约） */
   const handleAddTask = async (e) => {
     e.preventDefault()
@@ -694,7 +829,7 @@ function App() {
     if (!newTitle.trim() || !targetProjectId) return
     setError('')
     try {
-      const res = await fetch(`${API_URL}/tasks`, {
+      const res = await apiFetch('/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -728,7 +863,7 @@ function App() {
   const updateTaskRecord = async (taskId, payload, toastMsg) => {
     setError('')
     try {
-      const res = await fetch(`${API_URL}/tasks/${taskId}`, {
+      const res = await apiFetch(`/tasks/${taskId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -745,55 +880,149 @@ function App() {
     }
   }
 
-  /** 跨列流转任务状态（移入 DONE 时会自动撤回未发送的云端提醒） */
+  /** 跨列流转任务状态（使用无损 PATCH /api/tasks/{id}，绝不覆盖未提交字段） */
   const moveTask = async (id, nextStatus) => {
     const task = tasks.find((t) => t.id === id)
     if (!task || task.status === nextStatus) return
-    const saved = await updateTaskRecord(id, {
-      title: task.title,
-      description: task.description || null,
-      status: nextStatus,
-      dueDate: task.dueDate,
-      wechatRemindAt: task.wechatRemindAt,
-      emailRemindAt: task.emailRemindAt,
-      projectId: task.projectId,
-    })
-    if (saved) {
+    setError('')
+    try {
+      const res = await apiFetch(`/tasks/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      })
+      if (!res.ok) throw new Error('更新任务状态失败')
+      const saved = await res.json()
+      setTasks((prev) => prev.map((t) => (t.id === id ? saved : t)))
+      if (drawerTask?.id === id) setDrawerTask(saved)
       if (nextStatus === 'DONE' && task.wechatRemindStatus === 'SCHEDULED') {
         showToast('任务已完成，已自动撤回云端提醒')
       } else if (saved.wechatRemindStatus === 'SCHEDULED' && task.status === 'DONE') {
         showToast('已重新激活任务并预约云端提醒')
       }
-    }
-  }
-
-  /** 删除任务（后端会同步撤回关联的云端提醒与 Redis 版本号） */
-  const deleteTask = async (id) => {
-    setError('')
-    try {
-      const res = await fetch(`${API_URL}/tasks/${id}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error('删除任务失败')
-      setTasks((prev) => prev.filter((t) => t.id !== id))
-      if (drawerTask?.id === id) setDrawerTask(null)
-      showToast('已删除任务')
     } catch (err) {
       setError(err.message)
     }
   }
 
+  /** 无损撤回云端提醒（DELETE /api/tasks/{id}/reminder，100% 保留原有 description 备注） */
+  const cancelTaskReminder = async (id) => {
+    setError('')
+    try {
+      const res = await apiFetch(`/tasks/${id}/reminder`, { method: 'DELETE' })
+      if (!res.ok) throw new Error('撤回云端提醒失败')
+      const saved = await res.json()
+      setTasks((prev) => prev.map((t) => (t.id === id ? saved : t)))
+      if (drawerTask?.id === id) setDrawerTask(saved)
+      showToast('已撤回该云端提醒')
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  /** 软删除任务（移入回收站，后端同步撤回云端提醒） */
+  const deleteTask = async (id) => {
+    setError('')
+    try {
+      const res = await apiFetch(`/tasks/${id}`, { method: 'DELETE' })
+      if (!res.ok) throw new Error('移入回收站失败')
+      setTasks((prev) => prev.filter((t) => t.id !== id))
+      if (drawerTask?.id === id) setDrawerTask(null)
+      showToast('任务已移入回收站，可随时找回')
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  /** 软删除项目（移入回收站） */
   const handleDeleteProject = async (id) => {
     const proj = projectMap.get(id)
     if (!proj) return
-    if (!window.confirm(`确定删除项目「${proj.name}」及其所有任务吗？`)) return
+    if (!window.confirm(`确定将项目「${proj.name}」及其任务移入回收站吗？后续可在回收站恢复。`)) return
     setError('')
     try {
-      const res = await fetch(`${API_URL}/projects/${id}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error('删除项目失败')
+      const res = await apiFetch(`/projects/${id}`, { method: 'DELETE' })
+      if (!res.ok) throw new Error('移入回收站失败')
       const remaining = projects.filter((p) => p.id !== id)
       setProjects(remaining)
       setTasks((prev) => prev.filter((t) => t.projectId !== id))
       if (activeProjectId === id) setActiveProjectId('ALL')
-      showToast(`已删除项目「${proj.name}」`)
+      showToast(`已将项目「${proj.name}」移入回收站`)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  // ---------- 3.5 回收站（Trash）操作 ----------
+
+  const loadTrash = async () => {
+    setTrashLoading(true)
+    try {
+      const res = await apiFetch('/trash')
+      if (!res.ok) {
+        if (res.status === 401) return
+        throw new Error('加载回收站失败')
+      }
+      const data = await res.json()
+      setTrashData({
+        projects: Array.isArray(data.projects) ? data.projects : [],
+        tasks: Array.isArray(data.tasks) ? data.tasks : [],
+      })
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setTrashLoading(false)
+    }
+  }
+
+  const openTrashModal = () => {
+    setTrashOpen(true)
+    loadTrash()
+  }
+
+  const handleRestoreProject = async (proj) => {
+    setError('')
+    try {
+      const res = await apiFetch(`/projects/${proj.id}/restore`, { method: 'POST' })
+      if (!res.ok) throw new Error('恢复项目失败')
+      await Promise.all([refreshActiveLists(), loadTrash()])
+      showToast(`已恢复项目「${proj.name}」`)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const handlePermanentDeleteProject = async (proj) => {
+    setError('')
+    try {
+      const res = await apiFetch(`/projects/${proj.id}/permanent`, { method: 'DELETE' })
+      if (!res.ok) throw new Error('永久删除项目失败')
+      await loadTrash()
+      showToast(`已永久删除项目「${proj.name}」`)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const handleRestoreTask = async (task) => {
+    setError('')
+    try {
+      const res = await apiFetch(`/tasks/${task.id}/restore`, { method: 'POST' })
+      if (!res.ok) throw new Error('恢复任务失败')
+      await Promise.all([refreshActiveLists(), loadTrash()])
+      showToast(`已恢复任务「${task.title}」`)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const handlePermanentDeleteTask = async (task) => {
+    setError('')
+    try {
+      const res = await apiFetch(`/tasks/${task.id}/permanent`, { method: 'DELETE' })
+      if (!res.ok) throw new Error('永久删除任务失败')
+      await loadTrash()
+      showToast(`已永久删除任务「${task.title}」`)
     } catch (err) {
       setError(err.message)
     }
@@ -876,7 +1105,7 @@ function App() {
       if (homeAiPrompt.trim()) payload.prompt = homeAiPrompt.trim()
       if (homeImageDataUrl) payload.image = homeImageDataUrl
 
-      const parseRes = await fetch(`${API_URL}/ai/parse-task`, {
+      const parseRes = await apiFetch('/ai/parse-task', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -926,7 +1155,7 @@ function App() {
         const targetProjectId = Number(draft.projectId) || projects[0]?.id
         if (!targetProjectId) throw new Error('请先在看板创建一个项目')
 
-        const createRes = await fetch(`${API_URL}/tasks`, {
+        const createRes = await apiFetch('/tasks', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -974,7 +1203,7 @@ function App() {
     setError('')
     setAiBreakdownLoading(true)
     try {
-      const res = await fetch(`${API_URL}/ai/breakdown`, {
+      const res = await apiFetch('/ai/breakdown', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -988,7 +1217,7 @@ function App() {
         ...prev,
         description: prev.description ? `${prev.description}\n\n${data.steps}` : data.steps,
       }))
-      showToast('✨ 已生成执行步骤，点击「保存更改」即可同步到备注与提醒')
+      showToast('已生成执行步骤，点击「保存更改」即可同步到备注与提醒')
     } catch (err) {
       setError(err.message)
     } finally {
@@ -1013,12 +1242,49 @@ function App() {
     showToast('已导出全部项目与任务 JSON 备份')
   }
 
+  /** 从本地 JSON 备份文件导入项目与任务（POST /api/backup/import） */
+  const handleImportBackupFile = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setError('')
+    setImportingBackup(true)
+    try {
+      const text = await file.text()
+      let parsed
+      try {
+        parsed = JSON.parse(text)
+      } catch {
+        throw new Error('备份文件格式无效，请选择有效的 JSON 文件')
+      }
+      if (!parsed || typeof parsed !== 'object' || (!Array.isArray(parsed.projects) && !Array.isArray(parsed.tasks))) {
+        throw new Error('JSON 备份缺少 projects 或 tasks 字段')
+      }
+      const res = await apiFetch('/backup/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projects: Array.isArray(parsed.projects) ? parsed.projects : [],
+          tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || '导入备份失败')
+      await refreshActiveLists()
+      showToast(`已导入 ${data.importedProjects ?? 0} 个项目、${data.importedTasks ?? 0} 项任务`)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setImportingBackup(false)
+    }
+  }
+
   /** 保存每日 AI 早报开关、发送时间与天气城市（同步创建或撤回云端 Cron 调度） */
   const handleSaveBriefingConfig = async (nextEnabled, nextTime, nextCity) => {
     setError('')
     setBriefingSaving(true)
     try {
-      const res = await fetch(`${API_URL}/ai/briefing/config`, {
+      const res = await apiFetch('/ai/briefing/config', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: nextEnabled, time: nextTime, city: nextCity || '' }),
@@ -1039,7 +1305,7 @@ function App() {
     setError('')
     setBriefingLoading(true)
     try {
-      const res = await fetch(`${API_URL}/ai/briefing/run`, {
+      const res = await apiFetch('/ai/briefing/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sendToWechat, city: briefingConfig.city || '' }),
@@ -1048,9 +1314,9 @@ function App() {
       if (!res.ok) throw new Error(data.error || '生成早报失败')
       setBriefingPreview(data.content || '')
       if (sendToWechat) {
-        showToast(data.sent ? '☀️ 已生成今日早报并试发到微信' : '已生成预览，但微信试发失败，请检查配置')
+        showToast(data.sent ? '已生成今日早报并试发到微信' : '已生成预览，但微信试发失败，请检查配置')
       } else {
-        showToast('✨ 已生成今日 AI 早报预览')
+        showToast('已生成今日 AI 早报预览')
       }
     } catch (err) {
       setError(err.message)
@@ -1069,7 +1335,18 @@ function App() {
   const ringCircumference = 2 * Math.PI * ringRadius
   const ringOffset = ringCircumference * (1 - progressPct / 100)
 
-  if (loading) {
+  if (authState.checked && authState.authRequired && !authState.authenticated) {
+    return (
+      <LockScreen
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+        onVerify={handleVerifyAccessToken}
+        initialError={authState.reason}
+      />
+    )
+  }
+
+  if (loading || !authState.checked) {
     return (
       <div className="studio-shell" data-theme={theme}>
         <p className="status-msg">正在同步工作区...</p>
@@ -1146,6 +1423,22 @@ function App() {
             <button
               type="button"
               className="icon-btn"
+              title="回收站"
+              aria-label="打开回收站"
+              onClick={openTrashModal}
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M10 11v6" />
+                <path d="M14 11v6" />
+                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn"
               title={theme === 'light' ? '切换深色模式' : '切换浅色模式'}
               onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
             >
@@ -1198,8 +1491,22 @@ function App() {
                     {count > 0 && <span className="project-count">{count}</span>}
                     <button
                       type="button"
+                      className="project-pill-edit"
+                      title="编辑项目"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setEditingProject(proj)
+                      }}
+                    >
+                      <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 20h9" />
+                        <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
                       className="project-pill-delete"
-                      title="删除项目"
+                      title="移入回收站"
                       onClick={(e) => {
                         e.stopPropagation()
                         handleDeleteProject(proj.id)
@@ -1328,18 +1635,7 @@ function App() {
                               className="pill-action-btn"
                               onClick={(e) => {
                                 e.stopPropagation()
-                                updateTaskRecord(
-                                  task.id,
-                                  {
-                                    title: task.title,
-                                    status: task.status,
-                                    dueDate: task.dueDate,
-                                    wechatRemindAt: null,
-                                    emailRemindAt: task.emailRemindAt,
-                                    projectId: task.projectId,
-                                  },
-                                  '已撤回该云端提醒'
-                                )
+                                cancelTaskReminder(task.id)
                               }}
                             >
                               撤回提醒
@@ -1361,9 +1657,9 @@ function App() {
                       className="pill-action-btn primary-pill"
                       onClick={async () => {
                         try {
-                          const res = await fetch(`${API_URL}/tasks/sync-reminders`, { method: 'POST' })
+                          const res = await apiFetch('/tasks/sync-reminders', { method: 'POST' })
                           const data = await res.json()
-                          const taskRes = await fetch(`${API_URL}/tasks`)
+                          const taskRes = await apiFetch('/tasks')
                           if (taskRes.ok) setTasks(await taskRes.json())
                           showToast(
                             data.promoted > 0
@@ -1463,6 +1759,20 @@ function App() {
                   <span>快捷键</span>
                   <span>N 新建 · ⌘K 搜索 · Esc 关闭弹窗</span>
                 </div>
+                <div className="settings-kv">
+                  <span>回收站</span>
+                  <button type="button" className="pill-action-btn" onClick={openTrashModal}>
+                    打开回收站
+                  </button>
+                </div>
+                {authState.authRequired && (
+                  <div className="settings-kv">
+                    <span>访问口令保护</span>
+                    <button type="button" className="pill-action-btn trash-danger-pill" onClick={handleLockWorkspace}>
+                      锁定工作区
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="settings-card">
@@ -1501,9 +1811,26 @@ function App() {
                 </div>
                 <div className="settings-kv">
                   <span>数据备份</span>
-                  <button type="button" className="pill-action-btn primary-pill" onClick={handleExportBackup}>
-                    导出 JSON
-                  </button>
+                  <div className="settings-btn-group">
+                    <input
+                      ref={backupImportInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      style={{ display: 'none' }}
+                      onChange={handleImportBackupFile}
+                    />
+                    <button
+                      type="button"
+                      className="pill-action-btn"
+                      disabled={importingBackup}
+                      onClick={() => backupImportInputRef.current?.click()}
+                    >
+                      {importingBackup ? '导入中...' : '导入 JSON'}
+                    </button>
+                    <button type="button" className="pill-action-btn primary-pill" onClick={handleExportBackup}>
+                      导出 JSON
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2444,6 +2771,27 @@ function App() {
           </div>
         </div>
       )}
+
+      <ProjectEditModal
+        key={editingProject ? `edit-proj-${editingProject.id}` : 'edit-proj-closed'}
+        project={editingProject}
+        iconOptions={PROJECT_ICONS}
+        onClose={() => setEditingProject(null)}
+        onSave={handleUpdateProject}
+      />
+
+      <TrashModal
+        open={trashOpen}
+        loading={trashLoading}
+        trashData={trashData}
+        projectMap={projectMap}
+        onClose={() => setTrashOpen(false)}
+        onRefresh={loadTrash}
+        onRestoreProject={handleRestoreProject}
+        onPermanentDeleteProject={handlePermanentDeleteProject}
+        onRestoreTask={handleRestoreTask}
+        onPermanentDeleteTask={handlePermanentDeleteTask}
+      />
 
       {toast && <div className="toast-pill">{toast}</div>}
     </div>

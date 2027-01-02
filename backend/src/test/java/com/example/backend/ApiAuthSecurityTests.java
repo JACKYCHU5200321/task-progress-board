@@ -75,6 +75,15 @@ class ApiAuthSecurityTests {
         mockMvc.perform(get("/api/trash"))
                 .andExpect(status().isUnauthorized());
 
+        mockMvc.perform(get("/api/agent/messages"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/agent/actions/pending"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/agent/memories"))
+                .andExpect(status().isUnauthorized());
+
         mockMvc.perform(get("/api/projects")
                         .header("Authorization", VALID_BEARER))
                 .andExpect(status().isOk());
@@ -84,6 +93,18 @@ class ApiAuthSecurityTests {
                 .andExpect(status().isOk());
 
         mockMvc.perform(get("/api/trash")
+                        .header("Authorization", VALID_BEARER))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/agent/messages")
+                        .header("Authorization", VALID_BEARER))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/agent/actions/pending")
+                        .header("Authorization", VALID_BEARER))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/agent/memories")
                         .header("Authorization", VALID_BEARER))
                 .andExpect(status().isOk());
     }
