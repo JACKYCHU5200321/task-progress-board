@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "de-ai-ui": {
+      "commit": "16a248fb9cab6c9ebb033fe638c5f867304c4d50",
+      "computedHash": "04e21a4c134978857d612bd9f782a796efaf82a26385a711949d9aa8d4397601",
+      "skillPath": "SKILL.md",
+      "source": "tinydesign-wq/chris-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

@@ -3,6 +3,7 @@ package com.example.backend.entity;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -20,6 +21,8 @@ public class Project {
     private String name; // 项目名称
 
     private String icon; // 项目图标（emoji）
+
+    private LocalDateTime deletedAt; // 软删除时间（null 表示活跃）
 
     // 一对多：一个项目对应多个任务
     // mappedBy 表示「多」的那一方（Task.project）是关系的维护者
@@ -66,5 +69,13 @@ public class Project {
 
     public void setTasks(List<Task> tasks) {
         this.tasks = tasks;
+    }
+
+    public LocalDateTime getDeletedAt() {
+        return deletedAt;
+    }
+
+    public void setDeletedAt(LocalDateTime deletedAt) {
+        this.deletedAt = deletedAt;
     }
 }

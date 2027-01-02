@@ -6,6 +6,7 @@
  * - POST /briefing  : 每日 AI 早报定时触发（从 Redis 读取最新任务快照 -> 调用 AI 生成早报 -> 推送到微信）
  *
  * 环境变量（在 Cloudflare Worker -> Settings -> Variables and Secrets 中配置）：
+ * - RELAY_SECRET            = (强烈建议) 边缘 Worker 共享鉴权密钥，需与后端 RELAY_SECRET 一致
  * - QSTASH_URL              = https://qstash-eu-central-1.upstash.io
  * - QSTASH_TOKEN            = 你的 QSTASH_TOKEN
  * - UPSTASH_REDIS_REST_URL  = 你的 Upstash Redis REST URL
@@ -13,32 +14,133 @@
  * - AI_API_KEY              = 你的千问 AI 平台 API Key（用于云端生成每日早报）
  * - AI_BASE_URL             = https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions
  * - AI_MODEL                = qwen3.8-flash
+ * - WECHAT_TOKEN            = (可选) 默认微信推送 Token（PushPlus 或 Server酱）
  * - BARK_URL                = (可选) 你的 Bark 推送地址，如 https://api.day.app/你的Key
  * - BARK_ICON               = (可选) 推送弹窗图标 URL，如 https://你的前端域名/actiduo-icon.png
  * - QWEATHER_API_KEY        = (可选) 和风天气 API Key（用于内地城市精准天气）
  * - QWEATHER_API_HOST       = (可选) 和风天气专属 API Host（如 xxxx.re.qweatherapi.com）
  * - BACKEND_HEALTH_URL      = (可选) 后端保活探活地址（如 https://你的Render域名/），配合 Cron Triggers 防休眠
  */
+
+const SAFE_TOKEN_REGEX = /^[A-Za-z0-9]+$/;
+const SAFE_TASK_ID_REGEX = /^\d+$/;
+const SAFE_BARK_DAY_APP_REGEX = /^https:\/\/api\.day\.app\/[A-Za-z0-9_-]+$/;
+const SAFE_HTTPS_URL_REGEX = /^https:\/\/[^\s/$.?#].[^\s]*$/i;
+
+/**
+ * 全长 UTF-8 字节常量时间异或比对，防止计时侧信道攻击。
+ */
+function constantTimeEqual(a, b) {
+  const encoder = new TextEncoder();
+  const aBytes = encoder.encode(String(a ?? ''));
+  const bBytes = encoder.encode(String(b ?? ''));
+  const maxLen = Math.max(aBytes.length, bBytes.length);
+  let diff = aBytes.length ^ bBytes.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (aBytes[i] ?? 0) ^ (bBytes[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+/**
+ * 校验请求头中的 X-Relay-Secret（当 env.RELAY_SECRET 非空时强制生效）。
+ */
+function isAuthorizedRelayRequest(request, env) {
+  const expected = (env.RELAY_SECRET || '').trim();
+  if (!expected) {
+    return true;
+  }
+  const provided = (request.headers.get('X-Relay-Secret') || '').trim();
+  if (!provided) {
+    return false;
+  }
+  return constantTimeEqual(provided, expected);
+}
+
+/**
+ * 零 SSRF：严格通过内建官方域名白名单解析外发微信推送地址，绝不直接使用请求体传入的任意 URL。
+ */
+function resolveWechatTargetUrl(provider, token) {
+  const normalizedProvider = String(provider || 'pushplus').trim().toLowerCase();
+  if (normalizedProvider === 'serverchan') {
+    const cleanToken = String(token || '').trim();
+    if (!SAFE_TOKEN_REGEX.test(cleanToken)) {
+      return null;
+    }
+    return `https://sctapi.ftqq.com/${cleanToken}.send`;
+  }
+  if (normalizedProvider === 'pushplus') {
+    return 'https://www.pushplus.plus/send';
+  }
+  return null;
+}
+
+/**
+ * 零 SSRF：优先使用管理员配置的 env.BARK_URL；否则仅允许严格校验通过的 https://api.day.app/<deviceKey>。
+ */
+function resolveBarkUrl(env, candidateUrl) {
+  const configured = (env.BARK_URL || '').trim().replace(/\/+$/, '');
+  if (configured) {
+    return configured;
+  }
+  const candidate = String(candidateUrl || '').trim().replace(/\/+$/, '');
+  if (candidate && SAFE_BARK_DAY_APP_REGEX.test(candidate)) {
+    return candidate;
+  }
+  return null;
+}
+
+/**
+ * 校验 taskId 为纯数字，防止 Redis 路径拼接注入。
+ */
+function sanitizeTaskId(taskId) {
+  const str = String(taskId ?? '').trim();
+  return SAFE_TASK_ID_REGEX.test(str) ? str : null;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-
-    // 每日 AI 早报定时触发入口
-    if (url.pathname === '/briefing' && request.method === 'POST') {
-      return handleDailyBriefing(request, env);
-    }
 
     if (request.method !== 'POST') {
       return new Response('ActiDuo Relay & Briefing Worker is running.', { status: 200 });
     }
 
-    const body = await request.json();
-    const { taskId, version, targetEpoch, targetUrl, payload, barkTitle, barkBody, barkUrl, barkIcon } = body;
+    if (!isAuthorizedRelayRequest(request, env)) {
+      return new Response('Unauthorized', { status: 401 });
+    }
 
-    // 0. 核对 Upstash Redis 中的任务提醒版本号（若已配置 Redis）
-    if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN && taskId && version) {
+    // 每日 AI 早报定时触发入口
+    if (url.pathname === '/briefing') {
+      return handleDailyBriefing(request, env);
+    }
+
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return new Response('Invalid JSON body', { status: 400 });
+    }
+
+    const {
+      taskId,
+      version,
+      targetEpoch,
+      wechatProvider,
+      wechatToken,
+      payload,
+      barkTitle,
+      barkBody,
+      barkUrl,
+      barkIcon,
+    } = body;
+
+    const safeTaskId = sanitizeTaskId(taskId);
+
+    // 0. 核对 Upstash Redis 中的任务提醒版本号（若已配置 Redis 且 taskId 合法）
+    if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN && safeTaskId && version) {
       const redisBase = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
-      const checkRes = await fetch(`${redisBase}/get/actiduo:remind:${taskId}`, {
+      const checkRes = await fetch(`${redisBase}/get/actiduo:remind:${safeTaskId}`, {
         headers: { Authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` },
       });
       if (checkRes.ok) {
@@ -50,15 +152,18 @@ export default {
     }
 
     const nowSec = Math.floor(Date.now() / 1000);
-    const remaining = targetEpoch - nowSec;
+    const remaining = Number(targetEpoch) - nowSec;
 
-    // 1. 已经到点（允许 30 秒误差）：确认有效后同时向微信（PushPlus）与 Bark 双通道发送
+    // 1. 已经到点（允许 30 秒误差）：确认有效后同时向微信（PushPlus/Server酱）与 Bark 双通道发送
     if (remaining <= 30) {
       const results = [];
       let status = 200;
 
-      if (targetUrl && payload) {
-        const directRes = await fetch(targetUrl, {
+      const resolvedToken = wechatToken || payload?.token || env.WECHAT_TOKEN || '';
+      const resolvedTargetUrl = payload ? resolveWechatTargetUrl(wechatProvider || 'pushplus', resolvedToken) : null;
+
+      if (resolvedTargetUrl && payload) {
+        const directRes = await fetch(resolvedTargetUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -78,12 +183,12 @@ export default {
       const barkRes = await sendBark(env, fallbackTitle, fallbackBody, barkUrl, barkIcon);
       if (barkRes) {
         results.push(`bark:${barkRes.status}`);
-        if (!targetUrl) status = barkRes.status;
+        if (!resolvedTargetUrl) status = barkRes.status;
       }
 
-      if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN && taskId) {
+      if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN && safeTaskId) {
         const redisBase = env.UPSTASH_REDIS_REST_URL.replace(/\/$/, '');
-        await fetch(`${redisBase}/del/actiduo:remind:${taskId}`, {
+        await fetch(`${redisBase}/del/actiduo:remind:${safeTaskId}`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${env.UPSTASH_REDIS_REST_TOKEN}` },
         });
@@ -95,15 +200,21 @@ export default {
     const maxWindow = 6 * 24 * 3600 + 18 * 3600; // 6天18小时
 
     // 2. 预约下一次唤醒本 Worker（若已进入 7 天窗口则直达 targetEpoch，否则 6 天后再接力）
-    const nextHopEpoch = remaining <= maxWindow ? targetEpoch : nowSec + 6 * 24 * 3600;
+    const nextHopEpoch = remaining <= maxWindow ? Number(targetEpoch) : nowSec + 6 * 24 * 3600;
+    const relayHeaders = {
+      Authorization: `Bearer ${env.QSTASH_TOKEN}`,
+      'Content-Type': 'application/json',
+      'Upstash-Forward-Content-Type': 'application/json',
+      'Upstash-Not-Before': String(nextHopEpoch),
+    };
+    const relaySecret = (env.RELAY_SECRET || '').trim();
+    if (relaySecret) {
+      relayHeaders['Upstash-Forward-X-Relay-Secret'] = relaySecret;
+    }
+
     const relayRes = await fetch(`${qstashBase}/v2/publish/${request.url}`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.QSTASH_TOKEN}`,
-        'Content-Type': 'application/json',
-        'Upstash-Forward-Content-Type': 'application/json',
-        'Upstash-Not-Before': String(nextHopEpoch),
-      },
+      headers: relayHeaders,
       body: JSON.stringify(body),
     });
     return new Response(await relayRes.text(), { status: relayRes.status });
@@ -123,7 +234,7 @@ export default {
 };
 
 /**
- * 处理每日 AI 早报：读取 Redis 快照 -> 调用 AI 总结 -> 推送至微信
+ * 处理每日 AI 早报：读取 Redis 快照 -> 调用 AI 总结 -> 推送至微信与 Bark
  */
 async function handleDailyBriefing(request, env) {
   let reqBody = {};
@@ -261,18 +372,18 @@ async function handleDailyBriefing(request, env) {
   }
 
   const title = '☀️ ActiDuo 今日管家早报';
-  const targetUrl = reqBody.targetUrl || 'https://www.pushplus.plus/send';
   const wechatProvider = reqBody.wechatProvider || 'pushplus';
   const wechatChannel = reqBody.wechatChannel || 'clawbot';
   const wechatToken = reqBody.wechatToken || env.WECHAT_TOKEN || '';
+  const targetUrl = wechatToken ? resolveWechatTargetUrl(wechatProvider, wechatToken) : null;
 
   let pushOk = false;
   let pushText = 'skipped';
   let pushStatus = 200;
 
-  if (wechatToken) {
+  if (wechatToken && targetUrl) {
     const pushPayload =
-      wechatProvider === 'serverchan'
+      String(wechatProvider).trim().toLowerCase() === 'serverchan'
         ? { title, desp: briefingText }
         : {
             token: wechatToken,
@@ -304,12 +415,12 @@ async function handleDailyBriefing(request, env) {
     pushOk = pushStatus >= 200 && pushStatus < 300;
   }
 
-  // 同时推送到 Bark（若已配置 BARK_URL）
+  // 同时推送到 Bark（若已配置 BARK_URL 或严格校验通过的 https://api.day.app/...）
   const barkRes = await sendBark(env, title, briefingText, reqBody.barkUrl, reqBody.barkIcon);
   const barkOk = Boolean(barkRes && barkRes.status >= 200 && barkRes.status < 300);
 
-  if (!wechatToken && !barkRes) {
-    return new Response('Missing wechatToken and BARK_URL', { status: 400 });
+  if ((!wechatToken || !targetUrl) && !barkRes) {
+    return new Response('Missing valid wechatToken and BARK_URL', { status: 400 });
   }
 
   // 只要任一通道发送成功就返回 200，避免 QStash 误判失败而重复重试导致微信连发多条
@@ -321,9 +432,10 @@ async function handleDailyBriefing(request, env) {
  * 通过 Bark 发送 iOS 原生推送（支持自定义 ActiDuo 图标与分组）
  */
 async function sendBark(env, title, body, fallbackUrl, fallbackIcon) {
-  const url = (env.BARK_URL || fallbackUrl || '').trim().replace(/\/+$/, '');
+  const url = resolveBarkUrl(env, fallbackUrl);
   if (!url) return null;
-  const icon = (env.BARK_ICON || fallbackIcon || '').trim();
+  const rawIcon = (env.BARK_ICON || fallbackIcon || '').trim();
+  const icon = rawIcon && SAFE_HTTPS_URL_REGEX.test(rawIcon) ? rawIcon : '';
   const payload = {
     title: title || 'ActiDuo 提醒',
     body: body || '',

@@ -61,7 +61,7 @@ public class AiController {
             return ResponseEntity.ok(Map.of("tasks", aiAssistantService.parseTasks(
                     hasPrompt ? prompt.trim() : "",
                     hasImage ? image.trim() : null,
-                    projectRepository.findAll()
+                    projectRepository.findByDeletedAtIsNull()
             )));
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body(Map.of("error", "AI 解析失败：" + e.getMessage()));

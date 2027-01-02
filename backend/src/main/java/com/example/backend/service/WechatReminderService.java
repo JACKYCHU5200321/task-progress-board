@@ -9,7 +9,9 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -20,33 +22,45 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
-import java.util.regex.Matcher;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * 云端微信定时提醒服务（Upstash QStash + PushPlus / Server酱）。
+ * 云端微信定时提醒服务（Upstash QStash + PushPlus / Server酱 + Bark）。
  * 创建或更新任务时，将提醒请求托管给 QStash 云端队列；
- * 即使本地前后端已关闭，到点后仍会由云端自动推送到微信。
+ * 即使本地前后端已关闭，到点后仍会由云端自动推送到微信与 Bark。
  */
 @Service
 public class WechatReminderService {
 
     private static final Logger log = LoggerFactory.getLogger(WechatReminderService.class);
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
     private static final DateTimeFormatter INPUT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
-    private static final Pattern MESSAGE_ID_PATTERN = Pattern.compile("\"messageId\"\\s*:\\s*\"([^\"]+)\"");
+    private static final Pattern SAFE_ALNUM_TOKEN = Pattern.compile("^[A-Za-z0-9]+$");
     // Upstash QStash 免费版最大延迟为 7 天，留 6 小时余量，超过则先本地排队等待进入窗口
     private static final long MAX_CLOUD_WINDOW_SECONDS = 6L * 24 * 3600 + 18 * 3600;
 
     private final TaskRepository taskRepository;
+    private final ObjectMapper objectMapper;
+    private final TransactionTemplate transactionTemplate;
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
 
-    public WechatReminderService(TaskRepository taskRepository) {
+    public WechatReminderService(
+            TaskRepository taskRepository,
+            ObjectMapper objectMapper,
+            TransactionTemplate transactionTemplate
+    ) {
         this.taskRepository = taskRepository;
+        this.objectMapper = objectMapper;
+        this.transactionTemplate = transactionTemplate;
     }
 
     @Value("${reminder.qstash.token:}")
@@ -57,6 +71,9 @@ public class WechatReminderService {
 
     @Value("${reminder.qstash.relay-url:}")
     private String qstashRelayUrl;
+
+    @Value("${reminder.qstash.relay-secret:}")
+    private String qstashRelaySecret;
 
     @Value("${reminder.redis.rest-url:}")
     private String redisRestUrl;
@@ -101,15 +118,15 @@ public class WechatReminderService {
 
     /**
      * 同步任务的云端微信提醒状态（创建、修改、完成或重新激活时调用）。
-     * 作用：确保本地数据库里的任务内容/时间/状态与 QStash 云端队列始终保持一致。
+     * 注意：此方法包含外部 HTTP 调用，必须在数据库事务外部执行。
      */
     public void syncWechatReminder(Task task, String previousRemindAt, String previousStatus, boolean contentChanged) {
         String remindAt = task.getWechatRemindAt();
         boolean isDone = "DONE".equalsIgnoreCase(task.getStatus());
 
-        // 1. 若任务已完成或清空了提醒时间：立即撤回云端尚未发送的预约，避免误提醒
-        if (isDone || remindAt == null || remindAt.isBlank()) {
-            cancelWechatReminder(task, remindAt == null || remindAt.isBlank() ? "NONE" : "CANCELLED");
+        // 1. 若任务已完成、已软删或清空了提醒时间：立即撤回云端尚未发送的预约，避免误提醒
+        if (isDone || task.getDeletedAt() != null || remindAt == null || remindAt.isBlank()) {
+            cancelWechatReminder(task, (remindAt == null || remindAt.isBlank()) ? "NONE" : "CANCELLED");
             return;
         }
 
@@ -133,10 +150,7 @@ public class WechatReminderService {
 
     /**
      * 立即向 Upstash QStash 提交一个指定时间点触发的微信推送任务。
-     * 作用：
-     * - 7 天以内的提醒：直接托管给 QStash，到点由 QStash 推送到 PushPlus / Server酱。
-     * - 超过 7 天的远期提醒：若配置了 Cloudflare Worker 接力地址，先预约 6 天后唤醒 Worker 接力，
-     *   并用 Upstash Redis 记录版本号，保证即使多跳接力后依然能 100% 撤回或更新。
+     * 注意：此方法包含外部 HTTP 调用，必须在数据库事务外部执行。
      */
     public void scheduleWechatReminder(Task task) {
         String remindAtStr = task.getWechatRemindAt();
@@ -145,7 +159,6 @@ public class WechatReminderService {
             return;
         }
 
-        // 将前端传来的 "yyyy-MM-dd'T'HH:mm" 解析为本地时间
         LocalDateTime remindTime;
         try {
             remindTime = LocalDateTime.parse(remindAtStr, INPUT_FMT);
@@ -155,15 +168,13 @@ public class WechatReminderService {
             return;
         }
 
-        // 转为北京时间（Asia/Shanghai）对应的 Unix 秒级时间戳，避免云端容器 UTC 时区导致提醒晚 8 小时
-        long epochSeconds = remindTime.atZone(ZoneId.of("Asia/Shanghai")).toEpochSecond();
+        long epochSeconds = remindTime.atZone(SHANGHAI).toEpochSecond();
         long nowSeconds = System.currentTimeMillis() / 1000;
         if (epochSeconds <= nowSeconds) {
             task.setWechatRemindStatus("PAST_TIME");
             return;
         }
 
-        // 判断是否超出 QStash 免费版 7 天单次延迟上限；未配接力网关时先暂存本地排队
         boolean exceedsWindow = (epochSeconds - nowSeconds) > MAX_CLOUD_WINDOW_SECONDS;
         boolean hasRelay = qstashRelayUrl != null && !qstashRelayUrl.isBlank();
         if (exceedsWindow && !hasRelay) {
@@ -172,11 +183,10 @@ public class WechatReminderService {
                     task.getTitle(), remindAtStr);
             return;
         }
-        // 当超 7 天或已开启 Bark 双通道且配置了接力网关时，统一经由 Cloudflare Worker 同时分发 PushPlus + Bark
         boolean useRelay = exceedsWindow || (isBarkConfigured() && hasRelay);
 
-        // 同分钟内已有其他预约或与每日早报撞车时，自动错峰（早报固定错开 15 秒，其他任务每条错开 8 秒），避免并发限流
-        long sameMinuteCount = taskRepository.countByWechatRemindAtAndWechatRemindStatus(remindAtStr, "SCHEDULED");
+        long sameMinuteCount = taskRepository
+                .countByWechatRemindAtAndWechatRemindStatusAndDeletedAtIsNullAndProject_DeletedAtIsNull(remindAtStr, "SCHEDULED");
         String remindHm = remindTime.format(DateTimeFormatter.ofPattern("HH:mm"));
         long briefingOffset = (activeBriefingTime != null && activeBriefingTime.equals(remindHm)) ? 15L : 0L;
         long staggeredEpochSeconds = epochSeconds + briefingOffset + (sameMinuteCount * 8L);
@@ -188,51 +198,63 @@ public class WechatReminderService {
         }
 
         try {
-            String targetUrl = (wechatToken != null && !wechatToken.isBlank()) ? buildWechatTargetUrl() : "";
-            String payload = (wechatToken != null && !wechatToken.isBlank()) ? buildWechatPayload(task) : "null";
+            boolean hasWechatToken = wechatToken != null && !wechatToken.isBlank();
+            Map<String, Object> wechatPayload = hasWechatToken ? buildWechatPayloadMap(task) : null;
 
-            // 接力/双通道模式：经由 Cloudflare Worker 分发（>7天先 6 天后接力，<=7天直达提醒时刻），并在 Redis 写入版本号支持撤回
-            String publishDestination = useRelay ? qstashRelayUrl.trim() : targetUrl;
-            long publishEpoch = exceedsWindow ? (nowSeconds + 6L * 24 * 3600) : staggeredEpochSeconds;
-            String version = java.util.UUID.randomUUID().toString();
+            String publishDestination;
+            String publishBody;
+            long publishEpoch;
+
             if (useRelay) {
+                publishDestination = qstashRelayUrl.trim();
+                publishEpoch = exceedsWindow ? (nowSeconds + 6L * 24 * 3600) : staggeredEpochSeconds;
+                String version = UUID.randomUUID().toString();
                 syncRedisVersion(task.getId(), version);
+
+                Map<String, Object> relayBody = new LinkedHashMap<>();
+                relayBody.put("taskId", task.getId() != null ? task.getId() : 0L);
+                relayBody.put("version", version);
+                relayBody.put("targetEpoch", staggeredEpochSeconds);
+                relayBody.put("wechatProvider", wechatProvider != null ? wechatProvider.trim() : "pushplus");
+                if (hasWechatToken && "serverchan".equalsIgnoreCase(wechatProvider)) {
+                    relayBody.put("wechatToken", wechatToken.trim());
+                }
+                relayBody.put("payload", wechatPayload);
+                relayBody.put("barkTitle", "⏰ 任务提醒：" + task.getTitle());
+                relayBody.put("barkBody", buildBarkBody(task));
+                if (barkIcon != null && !barkIcon.isBlank()) {
+                    relayBody.put("barkIcon", barkIcon.trim());
+                }
+                publishBody = objectMapper.writeValueAsString(relayBody);
+            } else {
+                publishDestination = buildWechatTargetUrl();
+                publishEpoch = staggeredEpochSeconds;
+                publishBody = objectMapper.writeValueAsString(wechatPayload);
             }
-            String barkTitle = "⏰ 任务提醒：" + task.getTitle();
-            String barkBody = buildBarkBody(task);
-            String publishBody = useRelay
-                    ? String.format(
-                            "{\"taskId\":%d,\"version\":\"%s\",\"targetEpoch\":%d,\"targetUrl\":\"%s\",\"payload\":%s,\"barkTitle\":\"%s\",\"barkBody\":\"%s\",\"barkUrl\":\"%s\",\"barkIcon\":\"%s\"}",
-                            task.getId() != null ? task.getId() : 0L,
-                            version,
-                            staggeredEpochSeconds,
-                            escapeJson(targetUrl),
-                            payload,
-                            escapeJson(barkTitle),
-                            escapeJson(barkBody),
-                            escapeJson(barkUrl != null ? barkUrl.trim() : ""),
-                            escapeJson(barkIcon != null ? barkIcon.trim() : ""))
-                    : payload;
 
-            // 调用 QStash /v2/publish/{destination}，通过 Upstash-Not-Before 指定云端触发时间戳
             String publishUrl = stripTrailingSlash(qstashBaseUrl) + "/v2/publish/" + publishDestination;
-
-            HttpRequest request = HttpRequest.newBuilder()
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(publishUrl))
                     .timeout(Duration.ofSeconds(15))
                     .header("Authorization", "Bearer " + qstashToken.trim())
                     .header("Content-Type", "application/json")
                     .header("Upstash-Forward-Content-Type", "application/json")
-                    .header("Upstash-Not-Before", String.valueOf(publishEpoch))
+                    .header("Upstash-Not-Before", String.valueOf(publishEpoch));
+
+            if (useRelay && qstashRelaySecret != null && !qstashRelaySecret.isBlank()) {
+                reqBuilder.header("Upstash-Forward-X-Relay-Secret", qstashRelaySecret.trim());
+            }
+
+            HttpRequest request = reqBuilder
                     .POST(HttpRequest.BodyPublishers.ofString(publishBody, StandardCharsets.UTF_8))
                     .build();
 
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                // 从返回 JSON 中提取 messageId 保存到数据库，方便后续删除/修改时撤回
-                Matcher matcher = MESSAGE_ID_PATTERN.matcher(response.body());
-                if (matcher.find()) {
-                    task.setWechatScheduleId(matcher.group(1));
+                JsonNode root = objectMapper.readTree(response.body());
+                String messageId = root.path("messageId").asString("");
+                if (!messageId.isBlank()) {
+                    task.setWechatScheduleId(messageId);
                     task.setWechatRemindStatus("SCHEDULED");
                     log.info("已预约云端微信提醒: task={}, remindAt={}, messageId={}",
                             task.getTitle(), remindAtStr, task.getWechatScheduleId());
@@ -248,25 +270,41 @@ public class WechatReminderService {
     }
 
     /**
-     * 启动时及每小时自动检查：把已进入 7 天窗口的远期排期（以及未过期的历史失败项）自动提交到云端。
+     * 启动时及每小时自动检查：把已进入 7 天窗口的活跃远期排期（以及未过期的历史失败项）自动提交到云端。
+     * 严禁在持有 DB 事务期间调用外部 HTTP：先只读查询候选任务，逐条在事务外调用 QStash，再用短事务写回状态。
      */
     @EventListener(ApplicationReadyEvent.class)
     @Scheduled(fixedDelay = 3600_000)
-    @Transactional
     public int promoteQueuedReminders() {
         if (!isConfigured()) {
             return 0;
         }
+        List<Task> candidates = transactionTemplate.execute(status -> {
+            List<Task> list = new ArrayList<>(taskRepository.findActiveByWechatRemindStatusWithProject("QUEUED_LOCAL"));
+            list.addAll(taskRepository.findActiveByWechatRemindStatusWithProject("FAILED"));
+            return list;
+        });
+        if (candidates == null || candidates.isEmpty()) {
+            return 0;
+        }
+
         int promoted = 0;
-        List<Task> candidates = new java.util.ArrayList<>(taskRepository.findByWechatRemindStatus("QUEUED_LOCAL"));
-        candidates.addAll(taskRepository.findByWechatRemindStatus("FAILED"));
         for (Task task : candidates) {
             if ("DONE".equalsIgnoreCase(task.getStatus()) || task.getWechatRemindAt() == null) {
                 continue;
             }
             scheduleWechatReminder(task);
-            taskRepository.save(task);
-            if ("SCHEDULED".equals(task.getWechatRemindStatus())) {
+            final Long taskId = task.getId();
+            final String newScheduleId = task.getWechatScheduleId();
+            final String newStatus = task.getWechatRemindStatus();
+            transactionTemplate.executeWithoutResult(status ->
+                    taskRepository.findByIdAndDeletedAtIsNullAndProject_DeletedAtIsNull(taskId).ifPresent(entity -> {
+                        entity.setWechatScheduleId(newScheduleId);
+                        entity.setWechatRemindStatus(newStatus);
+                        taskRepository.save(entity);
+                    })
+            );
+            if ("SCHEDULED".equals(newStatus)) {
                 promoted++;
             }
         }
@@ -278,6 +316,7 @@ public class WechatReminderService {
 
     /**
      * 取消已预约的云端提醒（任务删除、提前完成或修改提醒时间时调用）。
+     * 注意：此方法包含外部 HTTP 调用，必须在数据库事务外部执行。
      */
     public void cancelWechatReminder(Task task, String nextStatus) {
         String scheduleId = task.getWechatScheduleId();
@@ -339,7 +378,11 @@ public class WechatReminderService {
 
     private String buildWechatTargetUrl() {
         if ("serverchan".equalsIgnoreCase(wechatProvider)) {
-            return "https://sctapi.ftqq.com/" + wechatToken.trim() + ".send";
+            String token = wechatToken != null ? wechatToken.trim() : "";
+            if (!SAFE_ALNUM_TOKEN.matcher(token).matches()) {
+                throw new IllegalArgumentException("Server酱 Token 格式非法，仅允许字母与数字");
+            }
+            return "https://sctapi.ftqq.com/" + token + ".send";
         }
         return "https://www.pushplus.plus/send";
     }
@@ -353,21 +396,23 @@ public class WechatReminderService {
         if (wechatToken != null && !wechatToken.isBlank()) {
             try {
                 String targetUrl = buildWechatTargetUrl();
-                String payload;
+                Map<String, Object> payloadMap = new LinkedHashMap<>();
                 if ("serverchan".equalsIgnoreCase(wechatProvider)) {
-                    payload = String.format("{\"title\":\"%s\",\"desp\":\"%s\"}",
-                            escapeJson(title), escapeJson(textContent));
+                    payloadMap.put("title", title);
+                    payloadMap.put("desp", textContent);
                 } else {
                     String channel = (wechatChannel == null || wechatChannel.isBlank()) ? "wechat" : wechatChannel.trim();
                     String template = "wechat".equalsIgnoreCase(channel) ? "html" : "txt";
                     String bodyText = "html".equals(template)
                             ? escapeHtml(textContent).replace("\n", "<br/>")
                             : textContent;
-                    payload = String.format(
-                            "{\"token\":\"%s\",\"title\":\"%s\",\"content\":\"%s\",\"channel\":\"%s\",\"template\":\"%s\"}",
-                            escapeJson(wechatToken.trim()), escapeJson(title), escapeJson(bodyText),
-                            escapeJson(channel), template);
+                    payloadMap.put("token", wechatToken.trim());
+                    payloadMap.put("title", title);
+                    payloadMap.put("content", bodyText);
+                    payloadMap.put("channel", channel);
+                    payloadMap.put("template", template);
                 }
+                String payload = objectMapper.writeValueAsString(payloadMap);
 
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(targetUrl))
@@ -395,12 +440,18 @@ public class WechatReminderService {
         }
         try {
             String endpoint = stripTrailingSlash(barkUrl.trim());
-            String iconPart = (barkIcon != null && !barkIcon.isBlank())
-                    ? ",\"icon\":\"" + escapeJson(barkIcon.trim()) + "\""
-                    : "";
-            String json = String.format(
-                    "{\"title\":\"%s\",\"body\":\"%s\",\"group\":\"ActiDuo\",\"level\":\"timeSensitive\",\"badge\":1,\"isArchive\":\"1\"%s}",
-                    escapeJson(title), escapeJson(body), iconPart);
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("title", title);
+            payload.put("body", body);
+            payload.put("group", "ActiDuo");
+            payload.put("level", "timeSensitive");
+            payload.put("badge", 1);
+            payload.put("isArchive", "1");
+            if (barkIcon != null && !barkIcon.isBlank()) {
+                payload.put("icon", barkIcon.trim());
+            }
+            String json = objectMapper.writeValueAsString(payload);
+
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint))
                     .timeout(Duration.ofSeconds(12))
@@ -433,7 +484,7 @@ public class WechatReminderService {
                 descText.isEmpty() ? "" : "\n备注：" + descText);
     }
 
-    private String buildWechatPayload(Task task) {
+    private Map<String, Object> buildWechatPayloadMap(Task task) {
         String projectName = task.getProject() != null ? task.getProject().getName() : "任务看板";
         String dueText = (task.getDueDate() != null && !task.getDueDate().isBlank())
                 ? formatShortDate(task.getDueDate())
@@ -443,34 +494,39 @@ public class WechatReminderService {
                 : "";
         String title = "⏰ 任务提醒：" + task.getTitle();
 
+        Map<String, Object> payload = new LinkedHashMap<>();
         if ("serverchan".equalsIgnoreCase(wechatProvider)) {
             String desp = String.format("所属项目：%s%s%s",
                     projectName,
                     dueText.isEmpty() ? "" : "\n\n截止时间：" + dueText,
                     descText.isEmpty() ? "" : "\n\n备注：" + descText);
-            return String.format("{\"title\":\"%s\",\"desp\":\"%s\"}",
-                    escapeJson(title), escapeJson(desp));
+            payload.put("title", title);
+            payload.put("desp", desp);
+            return payload;
         }
 
         String channel = (wechatChannel == null || wechatChannel.isBlank()) ? "wechat" : wechatChannel.trim();
+        payload.put("token", wechatToken.trim());
+        payload.put("title", title);
         if ("wechat".equalsIgnoreCase(channel)) {
             String dueHtml = dueText.isEmpty() ? "" : "<p><strong>截止时间：</strong>" + escapeHtml(dueText) + "</p>";
             String descHtml = descText.isEmpty() ? "" : "<p><strong>备注：</strong>" + escapeHtml(descText) + "</p>";
             String content = String.format(
                     "<p><strong>所属项目：</strong>%s</p>%s%s",
                     escapeHtml(projectName), dueHtml, descHtml);
-            return String.format(
-                    "{\"token\":\"%s\",\"title\":\"%s\",\"content\":\"%s\",\"channel\":\"%s\",\"template\":\"html\"}",
-                    escapeJson(wechatToken.trim()), escapeJson(title), escapeJson(content), escapeJson(channel));
+            payload.put("content", content);
+            payload.put("channel", channel);
+            payload.put("template", "html");
+        } else {
+            String textContent = String.format("所属项目：%s%s%s",
+                    projectName,
+                    dueText.isEmpty() ? "" : "\n截止时间：" + dueText,
+                    descText.isEmpty() ? "" : "\n备注：" + descText);
+            payload.put("content", textContent);
+            payload.put("channel", channel);
+            payload.put("template", "txt");
         }
-
-        String textContent = String.format("所属项目：%s%s%s",
-                projectName,
-                dueText.isEmpty() ? "" : "\n截止时间：" + dueText,
-                descText.isEmpty() ? "" : "\n备注：" + descText);
-        return String.format(
-                "{\"token\":\"%s\",\"title\":\"%s\",\"content\":\"%s\",\"channel\":\"%s\",\"template\":\"txt\"}",
-                escapeJson(wechatToken.trim()), escapeJson(title), escapeJson(textContent), escapeJson(channel));
+        return payload;
     }
 
     private static String formatShortDate(String isoDate) {
@@ -482,14 +538,6 @@ public class WechatReminderService {
 
     private static String stripTrailingSlash(String url) {
         return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
-    }
-
-    private static String escapeJson(String s) {
-        if (s == null) return "";
-        return s.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "");
     }
 
     private static String escapeHtml(String s) {

@@ -516,6 +516,7 @@ function App() {
 
   const doneCount = useMemo(() => scopedTasks.filter((t) => t.status === 'DONE').length, [scopedTasks])
   const progressPct = scopedTasks.length > 0 ? Math.round((doneCount / scopedTasks.length) * 100) : 0
+  const pendingTasksCount = useMemo(() => tasks.filter((t) => t.status !== 'DONE').length, [tasks])
 
   /** 过滤出所有“未完成、已成功云端预约且提醒时间尚未到达”的任务，按时间升序排列 */
   const armedReminders = useMemo(
@@ -611,6 +612,26 @@ function App() {
     const d = new Date(nowMs)
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   }, [nowMs])
+
+  const todayDueCount = useMemo(
+    () =>
+      tasks.filter((t) => t.status !== 'DONE' && t.dueDate && t.dueDate.slice(0, 10) === todayDateKey).length,
+    [tasks, todayDateKey]
+  )
+
+  const pushChannelStatusText = useMemo(() => {
+    if (reminderConfig.wechatConfigured && reminderConfig.barkConfigured) return '微信 · Bark 双通道就绪'
+    if (reminderConfig.wechatConfigured) return '微信推送就绪'
+    if (reminderConfig.barkConfigured) return 'Bark 推送就绪'
+    return '推送通道待配置'
+  }, [reminderConfig])
+
+  /** 直接通过 DOM 更新卡片悬停聚光灯坐标，避免触发 React 重渲染 */
+  const handleSpotlightMove = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    e.currentTarget.style.setProperty('--spot-x', `${e.clientX - rect.left}px`)
+    e.currentTarget.style.setProperty('--spot-y', `${e.clientY - rect.top}px`)
+  }
 
   const shiftCalendarMonth = (delta) => {
     const next = new Date(calYear, calMonth + delta, 1)
@@ -1490,16 +1511,16 @@ function App() {
             <div key="home" className="page-transition">
               <section className="home-hero">
                 <div className="home-hero-top">
-                  <div>
+                  <div className="home-hero-copy">
                     <span className="home-hero-badge">ActiDuo Workspace</span>
                     <h2>快速录入日程，自动同步看板与提醒</h2>
                     <p>
-                      输入事项、时间与备注，自动拆解建单并排入云端提醒队列；如需精细编辑，可前往看板手动调整。
+                      输入事项、时间与备注，自动拆解建单并排入云端提醒，也可随时在看板中精细调整。
                     </p>
                   </div>
                   <button
                     type="button"
-                    className="pill-action-btn primary-pill"
+                    className="pill-action-btn primary-pill home-board-link"
                     onClick={() => navigateTo('board', '/board')}
                   >
                     打开看板 →
@@ -1507,7 +1528,7 @@ function App() {
                 </div>
 
                 <form onSubmit={handleHomeAiCreate} className="home-ai-box">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="var(--accent)" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                  <svg className="home-ai-leading-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z" />
                   </svg>
                   <input
@@ -1535,7 +1556,11 @@ function App() {
                     title="拍照或上传票据/预约截图"
                     onClick={() => homeImageInputRef.current?.click()}
                   >
-                    📷 识图
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+                      <circle cx="12" cy="13" r="3" />
+                    </svg>
+                    <span>识图</span>
                   </button>
                   <button type="submit" className="primary-btn" disabled={aiLoading || (!homeAiPrompt.trim() && !homeImageDataUrl)}>
                     {aiLoading ? '解析中...' : '解析预览'}
@@ -1681,7 +1706,7 @@ function App() {
               )}
 
               <section className="bento-strip">
-                <div className="bento-card clickable" onClick={() => navigateTo('board', '/board')}>
+                <div className="bento-card spotlight-card clickable" onMouseMove={handleSpotlightMove} onClick={() => navigateTo('board', '/board')}>
                   <div>
                     <div className="bento-label">总体完成度</div>
                     <div className="bento-value">{doneCount} / {scopedTasks.length}</div>
@@ -1707,7 +1732,7 @@ function App() {
                   </div>
                 </div>
 
-                <div className="bento-card clickable" onClick={() => navigateTo('reminders', '/reminders')}>
+                <div className="bento-card spotlight-card clickable" onMouseMove={handleSpotlightMove} onClick={() => navigateTo('reminders', '/reminders')}>
                   <div>
                     <div className="bento-label">下一条云端提醒</div>
                     <div className="bento-value">
@@ -1716,7 +1741,7 @@ function App() {
                     <div className="bento-sub">{nextReminder ? nextReminder.title : '暂无待发提醒，前往排期'}</div>
                   </div>
                   <span className="bento-pill-icon emerald">
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
                       <path d="M13.73 21a2 2 0 0 1-3.46 0" />
                     </svg>
@@ -1724,7 +1749,8 @@ function App() {
                 </div>
 
                 <div
-                  className="bento-card clickable"
+                  className="bento-card spotlight-card clickable"
+                  onMouseMove={handleSpotlightMove}
                   onClick={() => {
                     setUrgencyFilter('urgent')
                     navigateTo('board', '/board')
@@ -1736,7 +1762,7 @@ function App() {
                     <div className="bento-sub">查看已逾期与即将到期项</div>
                   </div>
                   <span className="bento-pill-icon crimson">
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                       <circle cx="12" cy="12" r="10" />
                       <line x1="12" y1="8" x2="12" y2="12" />
                       <line x1="12" y1="16" x2="12.01" y2="16" />
@@ -1746,28 +1772,31 @@ function App() {
               </section>
 
               <section className="home-feature-grid">
-                <div className="feature-portal-card" onClick={() => navigateTo('board', '/board')}>
+                <div className="feature-portal-card spotlight-card" onMouseMove={handleSpotlightMove} onClick={() => navigateTo('board', '/board')}>
                   <div className="feature-portal-top">
                     <span className="feature-icon-box">
-                      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                         <rect x="3" y="3" width="18" height="18" rx="2" />
                         <line x1="9" y1="3" x2="9" y2="21" />
                         <line x1="15" y1="3" x2="15" y2="21" />
                       </svg>
                     </span>
-                    <span className="feature-arrow">→</span>
+                    <span className="feature-arrow" aria-hidden="true">→</span>
                   </div>
-                  <div>
+                  <div className="feature-portal-body">
                     <h3>任务看板</h3>
                     <p>按待办、进行中、已完成拖拽流转，支持按项目与状态筛选。</p>
                   </div>
-                  <span className="feature-route-pill">/board</span>
+                  <span className="feature-status-text">
+                    <span className={`feature-status-dot ${pendingTasksCount > 0 ? 'accent' : 'ready'}`} />
+                    {pendingTasksCount > 0 ? `${pendingTasksCount} 项未完成任务` : '当前任务已全部完成'}
+                  </span>
                 </div>
 
-                <div className="feature-portal-card" onClick={() => navigateTo('timeline', '/timeline')}>
+                <div className="feature-portal-card spotlight-card" onMouseMove={handleSpotlightMove} onClick={() => navigateTo('timeline', '/timeline')}>
                   <div className="feature-portal-top">
                     <span className="feature-icon-box">
-                      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                         <line x1="8" y1="6" x2="21" y2="6" />
                         <line x1="8" y1="12" x2="21" y2="12" />
                         <line x1="8" y1="18" x2="21" y2="18" />
@@ -1776,47 +1805,56 @@ function App() {
                         <line x1="3" y1="18" x2="3.01" y2="18" />
                       </svg>
                     </span>
-                    <span className="feature-arrow">→</span>
+                    <span className="feature-arrow" aria-hidden="true">→</span>
                   </div>
-                  <div>
+                  <div className="feature-portal-body">
                     <h3>时间轴</h3>
                     <p>按逾期、今日、明日与远期自动分组，快速核对截止节点。</p>
                   </div>
-                  <span className="feature-route-pill">/timeline</span>
+                  <span className="feature-status-text">
+                    <span className={`feature-status-dot ${todayDueCount > 0 ? 'warn' : 'muted'}`} />
+                    {todayDueCount > 0 ? `今日 ${todayDueCount} 项截止` : '今日暂无截止任务'}
+                  </span>
                 </div>
 
-                <div className="feature-portal-card" onClick={() => navigateTo('reminders', '/reminders')}>
+                <div className="feature-portal-card spotlight-card" onMouseMove={handleSpotlightMove} onClick={() => navigateTo('reminders', '/reminders')}>
                   <div className="feature-portal-top">
                     <span className="feature-icon-box">
-                      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
                         <path d="M13.73 21a2 2 0 0 1-3.46 0" />
                       </svg>
                     </span>
-                    <span className="feature-arrow">→</span>
+                    <span className="feature-arrow" aria-hidden="true">→</span>
                   </div>
-                  <div>
+                  <div className="feature-portal-body">
                     <h3>提醒中心</h3>
                     <p>管理云端定时提醒与每日早报，支持随时改期或撤回。</p>
                   </div>
-                  <span className="feature-route-pill">/reminders</span>
+                  <span className="feature-status-text">
+                    <span className={`feature-status-dot ${briefingConfig.enabled ? 'ready' : 'muted'}`} />
+                    {briefingConfig.enabled ? `每日早报已开启 · ${briefingConfig.time}` : '每日早报未开启'}
+                  </span>
                 </div>
 
-                <div className="feature-portal-card" onClick={() => navigateTo('settings', '/settings')}>
+                <div className="feature-portal-card spotlight-card" onMouseMove={handleSpotlightMove} onClick={() => navigateTo('settings', '/settings')}>
                   <div className="feature-portal-top">
                     <span className="feature-icon-box">
-                      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                         <circle cx="12" cy="12" r="3" />
                         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
                       </svg>
                     </span>
-                    <span className="feature-arrow">→</span>
+                    <span className="feature-arrow" aria-hidden="true">→</span>
                   </div>
-                  <div>
+                  <div className="feature-portal-body">
                     <h3>系统设置</h3>
                     <p>外观主题、推送通道状态与数据导出。</p>
                   </div>
-                  <span className="feature-route-pill">/settings</span>
+                  <span className="feature-status-text">
+                    <span className={`feature-status-dot ${reminderConfig.wechatConfigured || reminderConfig.barkConfigured ? 'ready' : 'warn'}`} />
+                    {pushChannelStatusText}
+                  </span>
                 </div>
               </section>
             </div>

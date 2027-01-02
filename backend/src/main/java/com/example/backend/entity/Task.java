@@ -3,12 +3,17 @@ package com.example.backend.entity;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+
 /**
  * 任务实体（Entity）：对应数据库里的 task 表。
  * 每个任务属于某一个项目（多对一关系 Many-to-One）。
  */
 @Entity
 public class Task {
+
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -47,12 +52,30 @@ public class Task {
     private String emailRemindAt;
     private String emailScheduleId;
 
+    // 软删除时间（null 表示活跃）
+    private LocalDateTime deletedAt;
+
+    // 行为习惯画像埋点字段（统一使用 Asia/Shanghai 时区）
+    private LocalDateTime createdAt;
+    private LocalDateTime completedAt;
+    private Integer rescheduleCount = 0;
+
     // 多对一：多个任务属于同一个项目
     // project_id 就是数据库里的外键列
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "project_id")
     @JsonIgnore // 序列化时不展开整个 project 对象，避免循环引用
     private Project project;
+
+    @PrePersist
+    void onCreate() {
+        if (this.createdAt == null) {
+            this.createdAt = LocalDateTime.now(SHANGHAI);
+        }
+        if (this.rescheduleCount == null) {
+            this.rescheduleCount = 0;
+        }
+    }
 
     public Task() {
     }
@@ -150,6 +173,38 @@ public class Task {
 
     public void setProject(Project project) {
         this.project = project;
+    }
+
+    public LocalDateTime getDeletedAt() {
+        return deletedAt;
+    }
+
+    public void setDeletedAt(LocalDateTime deletedAt) {
+        this.deletedAt = deletedAt;
+    }
+
+    public LocalDateTime getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(LocalDateTime createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public LocalDateTime getCompletedAt() {
+        return completedAt;
+    }
+
+    public void setCompletedAt(LocalDateTime completedAt) {
+        this.completedAt = completedAt;
+    }
+
+    public Integer getRescheduleCount() {
+        return rescheduleCount != null ? rescheduleCount : 0;
+    }
+
+    public void setRescheduleCount(Integer rescheduleCount) {
+        this.rescheduleCount = rescheduleCount != null ? rescheduleCount : 0;
     }
 
     // 输出给前端时，把 project 的 id 暴露成 projectId，方便前端按项目过滤
