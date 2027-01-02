@@ -15,8 +15,8 @@
 | **Phase 0-A** | Auth Guard, Edge SSRF Fix, Soft Delete Trash, Lossless PATCH/Reminder, Backup Import, Habit Fields & JUnit Tests | Backend & Edge Engineer | `🟢 Approved` |
 | **Phase 0-B** | Liquid Glass Lock Screen, Project Edit UI, Recycle Bin UI, Lossless Reminder Cancel & JSON Import | Frontend & UX Engineer | `🟢 Approved` |
 | **Phase 1-A** | Butler `AgentService` (Tool Calling, Two-Phase `PendingAction` State Machine, `UserMemory`, `ChatMessage`) | Backend & Edge Engineer | `🟢 Approved` |
-| **Phase 1-B** | Global Slide-Over Butler Chat Drawer, Inline Diff Confirmation Cards & Memory Manager UI | Frontend & UX Engineer | `🟡 Pending Review` |
-| **Phase 2** | Two-Way WeChat Official Sandbox Account Webhook (Signature Verify, Idempotency, `<200ms` Async Ack, Shared Session) | Backend & Edge Engineer | `🟡 Pending Review` |
+| **Phase 1-B** | Global Slide-Over Butler Chat Drawer, Inline Diff Confirmation Cards & Memory Manager UI | Frontend & UX Engineer | `🟢 Approved` |
+| **Phase 2** | Two-Way WeChat Official Sandbox Account Webhook (Signature Verify, Idempotency, `<200ms` Async Ack, Shared Session) | Backend & Edge Engineer | `🟢 Approved` |
 | **Phase 3** | Proactive Butler Intelligence (Real Habit Profiling, Calendar Conflict Warnings & Smart Evening Review) | Full-Stack (Staged A -> B) | `⚪ Not Started` |
 
 ---
@@ -71,7 +71,7 @@
 ---
 
 ### Phase 1-B: Global Butler Chat Drawer, Diff Cards & Memory UI
-- **Status**: `🟡 Pending Review`
+- **Status**: `🟢 Approved`
 - **Files Created / Modified**:
   - Created: `frontend/src/components/{ButlerDrawer,PendingActionCard,MemoryManagerPanel}.jsx`
   - Modified: `frontend/src/App.jsx`, `frontend/src/App.css`
@@ -80,12 +80,12 @@
   - Inline Two-Phase Diff Cards: `PendingActionCard` parses `beforeJson`/`afterJson` into structured Before → After field diffs with action badges and remaining TTL; Confirm (`POST /api/agent/actions/{id}/confirm`) or chat shortcut `resolvedAction` immediately refreshes active workspace projects/tasks (`refreshActiveLists()`); handles `409 Conflict` gracefully by reloading latest state.
   - Memory Manager UI: Added "记忆库" tab inside the drawer (and direct link in `/settings`) supporting category filtering (`HABIT`/`PREFERENCE`/`SCHEDULE`/`GENERAL`), manual creation (`POST /api/agent/memories`), and one-click deletion (`DELETE /api/agent/memories/{id}`).
 - **Verification Summary**: `Set-Location frontend; npm run lint; if ($LASTEXITCODE -eq 0) { npm run build }` -> `oxlint` 0 warnings / 0 errors (10 files), `vite build` succeeded (24 modules).
-- **Architect Audit Notes**: *(reserved for Principal Architect)*
+- **Architect Audit Notes**: Approved (2027-01-03). Verified `⌘J` global drawer, `Web`/`微信` channel tags, `PendingActionCard` field diffs + `409` conflict recovery + live workspace sync, and `MemoryManagerPanel` CRUD (`oxlint` 0 warnings/errors + `vite build` pass). Follow-up UX polish queued for GFM table rendering, background reply toast, and fixed-center navbar.
 
 ---
 
 ### Phase 2: Two-Way WeChat Official Sandbox Account Webhook
-- **Status**: `🟡 Pending Review`
+- **Status**: `🟢 Approved`
 - **Files Created / Modified**:
   - Created: `backend/src/main/java/com/example/backend/service/{WechatMpClient,WechatMpService,WechatWebhookService}.java`, `controller/WechatWebhookController.java`, `src/test/java/com/example/backend/WechatWebhookIntegrationTests.java`
   - Modified: `backend/src/main/resources/application.properties`, `backend/src/test/resources/application-test.properties`
@@ -97,7 +97,7 @@
   - Status Endpoint (protected by `ApiAuthFilter`): `GET /api/wechat/mp/status` -> `{ configured, webhookTokenConfigured, appIdConfigured, whitelistConfigured }` (zero secret leakage).
   - Outbound Client: `WechatMpService` pins `https://api.weixin.qq.com` (zero SSRF), caches `access_token` (5m early refresh + lock), chunks long replies, retries once on `40001`/`42001`, uses Jackson 3 `ObjectMapper`.
 - **Verification Summary**: `Set-Location backend; .\mvnw.cmd test` -> 18/18 passed (0 failures, 0 errors, H2 in-memory + stubbed LLM/WeChat clients, zero external network).
-- **Architect Audit Notes**: *(reserved for Principal Architect)*
+- **Architect Audit Notes**: Approved (2027-01-03). Verified constant-time SHA-1 signature check, `503` guard when unconfigured, XXE-hardened XML parser, OpenID whitelist isolation, 10m `MsgId` dedup, `<200ms` async Ack, locked `api.weixin.qq.com` outbound client with token refresh/chunking, and 18/18 JUnit MockMvc tests.
 
 ---
 

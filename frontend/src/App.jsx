@@ -406,6 +406,8 @@ function App() {
   const [butlerOpen, setButlerOpen] = useState(false)
   const [butlerInitialTab, setButlerInitialTab] = useState('chat')
   const [pendingActionCount, setPendingActionCount] = useState(0)
+  const [butlerSending, setButlerSending] = useState(false)
+  const [butlerUnread, setButlerUnread] = useState(false)
   const [importingBackup, setImportingBackup] = useState(false)
   const [authState, setAuthState] = useState({
     checked: false,
@@ -423,6 +425,7 @@ function App() {
   const [showMonthPicker, setShowMonthPicker] = useState(false)
 
   const [toast, setToast] = useState('')
+  const [toastAction, setToastAction] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [nowMs, setNowMs] = useState(() => Date.now())
@@ -431,12 +434,18 @@ function App() {
   const newTaskInputRef = useRef(null)
   const homeImageInputRef = useRef(null)
   const backupImportInputRef = useRef(null)
+  const toastTimerRef = useRef(null)
 
-  /** 弹出底部轻提示（3.2 秒后自动消失） */
-  const showToast = (msg) => {
+  /** 弹出底部轻提示（支持可选点击回调，3.6 秒后自动消失） */
+  const showToast = useCallback((msg, onClickAction = null) => {
     setToast(msg)
-    setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 3200)
-  }
+    setToastAction(() => onClickAction)
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => {
+      setToast((cur) => (cur === msg ? '' : cur))
+      setToastAction(null)
+    }, onClickAction ? 4800 : 3200)
+  }, [])
 
   /** 持久化深浅色主题到 localStorage */
   useEffect(() => {
@@ -460,7 +469,10 @@ function App() {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault()
         setButlerInitialTab('chat')
-        setButlerOpen((prev) => !prev)
+        setButlerOpen((prev) => {
+          if (!prev) setButlerUnread(false)
+          return !prev
+        })
       } else if (!typing && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         newTaskInputRef.current?.focus()
@@ -605,11 +617,25 @@ function App() {
     setAuthState({ checked: true, authRequired: true, authenticated: false, reason: '' })
   }
 
-  /** 打开全局管家抽屉（支持直达对话流或记忆库） */
-  const openButlerDrawer = (tab = 'chat') => {
+  /** 打开全局管家抽屉（支持直达对话流或记忆库，同时清除未读提示） */
+  const openButlerDrawer = useCallback((tab = 'chat') => {
     setButlerInitialTab(tab)
+    setButlerUnread(false)
     setButlerOpen(true)
-  }
+  }, [])
+
+  /** 管家后台回复完成且抽屉处于关闭状态时的提醒处理 */
+  const handleButlerBackgroundReply = useCallback(
+    ({ pendingCount = 0 } = {}) => {
+      setButlerUnread(true)
+      const notice =
+        pendingCount > 0
+          ? `AI 管家已生成回复（${pendingCount} 项待确认提案）· 点击查看`
+          : 'AI 管家已生成回复 · 点击查看'
+      showToast(notice, () => openButlerDrawer('chat'))
+    },
+    [openButlerDrawer, showToast]
+  )
 
   // ---------- 2.5 派生计算数据（按项目、搜索词、时间轴分组过滤） ----------
 
@@ -1434,16 +1460,18 @@ function App() {
           <div className="navbar-right">
             <button
               type="button"
-              className={`butler-trigger-btn ${butlerOpen ? 'active' : ''}`}
+              className={`butler-trigger-btn ${butlerOpen ? 'active' : ''} ${!butlerOpen && butlerSending ? 'thinking' : ''}`}
               onClick={() => (butlerOpen ? setButlerOpen(false) : openButlerDrawer('chat'))}
               title="打开 AI 私人管家（⌘J / Ctrl+J）"
             >
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg className="butler-trigger-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z" />
               </svg>
-              <span>AI 管家</span>
-              {pendingActionCount > 0 && (
+              <span>{!butlerOpen && butlerSending ? '思考中' : 'AI 管家'}</span>
+              {pendingActionCount > 0 ? (
                 <span className="butler-pending-badge">{pendingActionCount}</span>
+              ) : (
+                !butlerOpen && butlerUnread && <span className="butler-unread-dot" aria-label="有未读回复" />
               )}
             </button>
 
@@ -2840,15 +2868,33 @@ function App() {
         open={butlerOpen}
         activeTab={butlerInitialTab}
         onTabChange={setButlerInitialTab}
+        modelName={aiStatus.model}
         projectMap={projectMap}
         nowMs={nowMs}
         onClose={() => setButlerOpen(false)}
         onWorkspaceMutated={refreshActiveLists}
         onPendingCountChange={setPendingActionCount}
+        onSendingChange={setButlerSending}
+        onBackgroundReply={handleButlerBackgroundReply}
         onToast={showToast}
       />
 
-      {toast && <div className="toast-pill">{toast}</div>}
+      {toast && (
+        <div
+          className={`toast-pill ${toastAction ? 'clickable' : ''}`}
+          role={toastAction ? 'button' : 'status'}
+          tabIndex={toastAction ? 0 : undefined}
+          onClick={() => {
+            if (toastAction) {
+              toastAction()
+              setToast('')
+              setToastAction(null)
+            }
+          }}
+        >
+          {toast}
+        </div>
+      )}
     </div>
   )
 }

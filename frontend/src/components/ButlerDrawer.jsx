@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { apiFetch } from '../api'
 import PendingActionCard from './PendingActionCard'
 import MemoryManagerPanel from './MemoryManagerPanel'
+import MarkdownMessage from './MarkdownMessage'
 
 const QUICK_PROMPTS = [
   '今天下午有日程冲突吗？',
@@ -29,11 +30,14 @@ export default function ButlerDrawer({
   open,
   activeTab = 'chat',
   onTabChange,
+  modelName = '',
   projectMap,
   nowMs,
   onClose,
   onWorkspaceMutated,
   onPendingCountChange,
+  onSendingChange,
+  onBackgroundReply,
   onToast,
 }) {
   const [messages, setMessages] = useState([])
@@ -50,6 +54,21 @@ export default function ButlerDrawer({
   const messagesEndRef = useRef(null)
   const inputRef = useRef(null)
   const tempMsgSeqRef = useRef(0)
+  const openRef = useRef(open)
+  const sendingRef = useRef(false)
+
+  useEffect(() => {
+    openRef.current = open
+  }, [open])
+
+  const updateSending = useCallback(
+    (next) => {
+      sendingRef.current = next
+      setSending(next)
+      onSendingChange?.(next)
+    },
+    [onSendingChange]
+  )
 
   const syncPendingActions = useCallback(
     (list) => {
@@ -101,7 +120,7 @@ export default function ButlerDrawer({
   }, [])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || sendingRef.current) return
     let cancelled = false
     const syncAll = async () => {
       try {
@@ -109,10 +128,10 @@ export default function ButlerDrawer({
           apiFetch('/agent/messages?limit=50'),
           apiFetch('/agent/memories'),
         ])
-        if (cancelled) return
+        if (cancelled || sendingRef.current) return
         if (msgRes.ok) {
           const msgData = await msgRes.json()
-          if (!cancelled) {
+          if (!cancelled && !sendingRef.current) {
             setMessages(Array.isArray(msgData.messages) ? msgData.messages : [])
             syncPendingActions(msgData.pendingActions)
           }
@@ -148,9 +167,9 @@ export default function ButlerDrawer({
 
   const handleSendMessage = async (textOverride) => {
     const content = (typeof textOverride === 'string' ? textOverride : inputText).trim()
-    if (!content || sending) return
+    if (!content || sendingRef.current) return
     setDrawerError('')
-    setSending(true)
+    updateSending(true)
     setInputText('')
 
     tempMsgSeqRef.current += 1
@@ -189,7 +208,9 @@ export default function ButlerDrawer({
         return next
       })
 
+      let pendingCount = 0
       if (Array.isArray(data.pendingActions)) {
+        pendingCount = data.pendingActions.filter((a) => a.status === 'PENDING').length
         syncPendingActions(data.pendingActions)
       }
 
@@ -199,13 +220,20 @@ export default function ButlerDrawer({
           onToast?.('管家提案已确认执行，工作区已实时同步')
         }
       }
+
+      if (!openRef.current) {
+        onBackgroundReply?.({ pendingCount })
+      }
       loadMemories()
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== optimisticMsg.id))
       setDrawerError(err.message)
       setInputText(content)
+      if (!openRef.current) {
+        onToast?.(`AI 管家请求失败：${err.message}`)
+      }
     } finally {
-      setSending(false)
+      updateSending(false)
     }
   }
 
@@ -350,7 +378,9 @@ export default function ButlerDrawer({
                 <h3>AI 管家</h3>
                 <span className="kbd-hint">⌘J</span>
               </div>
-              <span className="butler-subtitle">跨端同步 · 变更两阶段确认</span>
+              <span className="butler-subtitle">
+                {modelName ? `${modelName} · 跨端同步` : '跨端同步 · 变更两阶段确认'}
+              </span>
             </div>
           </div>
 
@@ -456,7 +486,9 @@ export default function ButlerDrawer({
                               <span className="chat-time">{formatMsgTime(msg.createdAt)}</span>
                             )}
                           </div>
-                          <div className="chat-bubble-content">{msg.content}</div>
+                          <div className="chat-bubble-content">
+                            {isUser ? msg.content : <MarkdownMessage content={msg.content} />}
+                          </div>
                         </div>
 
                         {linkedAction && (
