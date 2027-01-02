@@ -408,6 +408,7 @@ function App() {
   const [pendingActionCount, setPendingActionCount] = useState(0)
   const [butlerSending, setButlerSending] = useState(false)
   const [butlerUnread, setButlerUnread] = useState(false)
+  const [controlMenuOpen, setControlMenuOpen] = useState(false)
   const [importingBackup, setImportingBackup] = useState(false)
   const [authState, setAuthState] = useState({
     checked: false,
@@ -434,6 +435,7 @@ function App() {
   const newTaskInputRef = useRef(null)
   const homeImageInputRef = useRef(null)
   const backupImportInputRef = useRef(null)
+  const controlMenuRef = useRef(null)
   const toastTimerRef = useRef(null)
 
   /** 弹出底部轻提示（支持可选点击回调，3.6 秒后自动消失） */
@@ -481,11 +483,24 @@ function App() {
         setEditingProject(null)
         setTrashOpen(false)
         setButlerOpen(false)
+        setControlMenuOpen(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
+
+  /** 点击快捷控制菜单外部时自动收起 */
+  useEffect(() => {
+    if (!controlMenuOpen) return
+    const handleOutsideClick = (e) => {
+      if (controlMenuRef.current && !controlMenuRef.current.contains(e.target)) {
+        setControlMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick)
+    return () => document.removeEventListener('mousedown', handleOutsideClick)
+  }, [controlMenuOpen])
 
   /** 仅刷新活跃项目与任务列表（用于恢复、导入备份后同步） */
   const refreshActiveLists = useCallback(async () => {
@@ -1461,13 +1476,18 @@ function App() {
             <button
               type="button"
               className={`butler-trigger-btn ${butlerOpen ? 'active' : ''} ${!butlerOpen && butlerSending ? 'thinking' : ''}`}
-              onClick={() => (butlerOpen ? setButlerOpen(false) : openButlerDrawer('chat'))}
+              onClick={() => {
+                setControlMenuOpen(false)
+                if (butlerOpen) setButlerOpen(false)
+                else openButlerDrawer('chat')
+              }}
               title="打开 AI 私人管家（⌘J / Ctrl+J）"
             >
               <svg className="butler-trigger-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z" />
               </svg>
-              <span>{!butlerOpen && butlerSending ? '思考中' : 'AI 管家'}</span>
+              <span className="butler-label-full">{!butlerOpen && butlerSending ? '思考中' : 'AI 管家'}</span>
+              <span className="butler-label-short">{!butlerOpen && butlerSending ? '思考中' : '管家'}</span>
               {pendingActionCount > 0 ? (
                 <span className="butler-pending-badge">{pendingActionCount}</span>
               ) : (
@@ -1475,56 +1495,137 @@ function App() {
               )}
             </button>
 
-            <button
-              type="button"
-              className="radar-status-pill"
-              onClick={() => navigateTo('reminders', '/reminders')}
-              title="点击查看云端提醒排期"
-            >
-              <span className={`radar-dot ${reminderConfig.wechatConfigured ? 'ready' : ''}`} />
-              <span>{reminderConfig.wechatConfigured ? '云端调度正常' : '待配置提醒'}</span>
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn"
-              title="回收站"
-              aria-label="打开回收站"
-              onClick={openTrashModal}
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="3 6 5 6 21 6" />
-                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                <path d="M10 11v6" />
-                <path d="M14 11v6" />
-                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-              </svg>
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn"
-              title={theme === 'light' ? '切换深色模式' : '切换浅色模式'}
-              onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
-            >
-              {theme === 'light' ? (
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            <div className="control-menu-wrap" ref={controlMenuRef}>
+              <button
+                type="button"
+                className={`icon-btn control-menu-trigger ${controlMenuOpen ? 'open' : ''}`}
+                aria-label="打开快捷控制菜单"
+                aria-haspopup="menu"
+                aria-expanded={controlMenuOpen}
+                title="快捷控制"
+                onClick={() => setControlMenuOpen((prev) => !prev)}
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="4" y1="8" x2="20" y2="8" />
+                  <circle cx="9" cy="8" r="2.2" fill="var(--bg-canvas)" />
+                  <line x1="4" y1="16" x2="20" y2="16" />
+                  <circle cx="15" cy="16" r="2.2" fill="var(--bg-canvas)" />
                 </svg>
-              ) : (
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="5" />
-                  <line x1="12" y1="1" x2="12" y2="3" />
-                  <line x1="12" y1="21" x2="12" y2="23" />
-                  <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-                  <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-                  <line x1="1" y1="12" x2="3" y2="12" />
-                  <line x1="21" y1="12" x2="23" y2="12" />
-                  <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-                  <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-                </svg>
+                <span
+                  className={`control-status-dot ${reminderConfig.wechatConfigured ? 'ready' : 'warn'}`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {controlMenuOpen && (
+                <div className="control-popover" role="menu" aria-label="快捷控制">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="control-popover-item"
+                    onClick={() => {
+                      setControlMenuOpen(false)
+                      navigateTo('reminders', '/reminders')
+                    }}
+                  >
+                    <span className="control-item-icon" aria-hidden="true">
+                      <span className={`radar-dot ${reminderConfig.wechatConfigured ? 'ready' : ''}`} />
+                    </span>
+                    <span className="control-item-copy">
+                      <span className="control-item-title">
+                        {reminderConfig.wechatConfigured ? '云端调度正常' : '待配置提醒'}
+                      </span>
+                      <span className="control-item-sub">查看定时提醒与每日早报</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="control-popover-item"
+                    onClick={() => {
+                      setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))
+                      setControlMenuOpen(false)
+                    }}
+                  >
+                    <span className="control-item-icon" aria-hidden="true">
+                      {theme === 'light' ? (
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                        </svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                          <circle cx="12" cy="12" r="5" />
+                          <line x1="12" y1="1" x2="12" y2="3" />
+                          <line x1="12" y1="21" x2="12" y2="23" />
+                          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                          <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                          <line x1="1" y1="12" x2="3" y2="12" />
+                          <line x1="21" y1="12" x2="23" y2="12" />
+                          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+                          <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+                        </svg>
+                      )}
+                    </span>
+                    <span className="control-item-copy">
+                      <span className="control-item-title">外观主题</span>
+                      <span className="control-item-sub">当前：{theme === 'light' ? '浅色主题' : '深色主题'}</span>
+                    </span>
+                    <span className="control-item-badge">{theme === 'light' ? '切深色' : '切浅色'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="control-popover-item"
+                    onClick={() => {
+                      setControlMenuOpen(false)
+                      openTrashModal()
+                    }}
+                  >
+                    <span className="control-item-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="3 6 5 6 21 6" />
+                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                        <path d="M10 11v6" />
+                        <path d="M14 11v6" />
+                        <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                      </svg>
+                    </span>
+                    <span className="control-item-copy">
+                      <span className="control-item-title">回收站</span>
+                      <span className="control-item-sub">打开回收站恢复或清理</span>
+                    </span>
+                  </button>
+
+                  {authState.authRequired && (
+                    <>
+                      <div className="control-popover-divider" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="control-popover-item danger"
+                        onClick={() => {
+                          setControlMenuOpen(false)
+                          handleLockWorkspace()
+                        }}
+                      >
+                        <span className="control-item-icon" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                          </svg>
+                        </span>
+                        <span className="control-item-copy">
+                          <span className="control-item-title">锁定工作区</span>
+                          <span className="control-item-sub">退出当前会话并返回锁屏</span>
+                        </span>
+                      </button>
+                    </>
+                  )}
+                </div>
               )}
-            </button>
+            </div>
           </div>
         </header>
 
