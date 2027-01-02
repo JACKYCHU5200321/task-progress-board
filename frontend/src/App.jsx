@@ -13,6 +13,7 @@ import {
 import LockScreen from './components/LockScreen'
 import ProjectEditModal from './components/ProjectEditModal'
 import TrashModal from './components/TrashModal'
+import ButlerDrawer from './components/ButlerDrawer'
 
 /** 新建项目时自动轮换的默认图标 */
 const PROJECT_ICONS = ['📁', '🚀', '✨', '🎯', '🧩', '📌', '⚡', '🌱']
@@ -402,6 +403,9 @@ function App() {
   const [trashOpen, setTrashOpen] = useState(false)
   const [trashLoading, setTrashLoading] = useState(false)
   const [trashData, setTrashData] = useState({ projects: [], tasks: [] })
+  const [butlerOpen, setButlerOpen] = useState(false)
+  const [butlerInitialTab, setButlerInitialTab] = useState('chat')
+  const [pendingActionCount, setPendingActionCount] = useState(0)
   const [importingBackup, setImportingBackup] = useState(false)
   const [authState, setAuthState] = useState({
     checked: false,
@@ -445,7 +449,7 @@ function App() {
     return () => clearInterval(timer)
   }, [])
 
-  /** 注册全局快捷键：⌘K/Ctrl+K 搜索，N 新建任务，Esc 关闭浮层与弹窗 */
+  /** 注册全局快捷键：⌘K/Ctrl+K 搜索，⌘J/Ctrl+J 开关管家抽屉，N 新建任务，Esc 关闭浮层与弹窗 */
   useEffect(() => {
     const onKeyDown = (e) => {
       const tag = document.activeElement?.tagName
@@ -453,6 +457,10 @@ function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         searchInputRef.current?.focus()
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault()
+        setButlerInitialTab('chat')
+        setButlerOpen((prev) => !prev)
       } else if (!typing && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         newTaskInputRef.current?.focus()
@@ -460,6 +468,7 @@ function App() {
         setDrawerTask(null)
         setEditingProject(null)
         setTrashOpen(false)
+        setButlerOpen(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -488,12 +497,13 @@ function App() {
     setError('')
     setLoading(true)
     try {
-      const [projRes, taskRes, cfgRes, aiRes, briefRes] = await Promise.all([
+      const [projRes, taskRes, cfgRes, aiRes, briefRes, pendingRes] = await Promise.all([
         apiFetch('/projects'),
         apiFetch('/tasks'),
         apiFetch('/tasks/reminder-config'),
         apiFetch('/ai/status'),
         apiFetch('/ai/briefing/config'),
+        apiFetch('/agent/actions/pending'),
       ])
       if (projRes.status === 401 || taskRes.status === 401) {
         return
@@ -504,6 +514,10 @@ function App() {
       if (cfgRes.ok) setReminderConfig(await cfgRes.json())
       if (aiRes.ok) setAiStatus(await aiRes.json())
       if (briefRes.ok) setBriefingConfig(await briefRes.json())
+      if (pendingRes.ok) {
+        const pendingData = await pendingRes.json()
+        setPendingActionCount(Array.isArray(pendingData) ? pendingData.length : 0)
+      }
       setProjects(projData)
       setTasks(taskData)
       if (projData.length > 0) setNewProjectForTask(String(projData[0].id))
@@ -520,6 +534,7 @@ function App() {
       setDrawerTask(null)
       setEditingProject(null)
       setTrashOpen(false)
+      setButlerOpen(false)
       setLoading(false)
       setAuthState({
         checked: true,
@@ -586,7 +601,14 @@ function App() {
     setDrawerTask(null)
     setEditingProject(null)
     setTrashOpen(false)
+    setButlerOpen(false)
     setAuthState({ checked: true, authRequired: true, authenticated: false, reason: '' })
+  }
+
+  /** 打开全局管家抽屉（支持直达对话流或记忆库） */
+  const openButlerDrawer = (tab = 'chat') => {
+    setButlerInitialTab(tab)
+    setButlerOpen(true)
   }
 
   // ---------- 2.5 派生计算数据（按项目、搜索词、时间轴分组过滤） ----------
@@ -1412,6 +1434,21 @@ function App() {
           <div className="navbar-right">
             <button
               type="button"
+              className={`butler-trigger-btn ${butlerOpen ? 'active' : ''}`}
+              onClick={() => (butlerOpen ? setButlerOpen(false) : openButlerDrawer('chat'))}
+              title="打开 AI 私人管家（⌘J / Ctrl+J）"
+            >
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z" />
+              </svg>
+              <span>AI 管家</span>
+              {pendingActionCount > 0 && (
+                <span className="butler-pending-badge">{pendingActionCount}</span>
+              )}
+            </button>
+
+            <button
+              type="button"
               className="radar-status-pill"
               onClick={() => navigateTo('reminders', '/reminders')}
               title="点击查看云端提醒排期"
@@ -1757,7 +1794,13 @@ function App() {
                 </div>
                 <div className="settings-kv">
                   <span>快捷键</span>
-                  <span>N 新建 · ⌘K 搜索 · Esc 关闭弹窗</span>
+                  <span>N 新建 · ⌘K 搜索 · ⌘J 管家 · Esc 关闭</span>
+                </div>
+                <div className="settings-kv">
+                  <span>管家记忆库</span>
+                  <button type="button" className="pill-action-btn" onClick={() => openButlerDrawer('memories')}>
+                    管理长期记忆
+                  </button>
                 </div>
                 <div className="settings-kv">
                   <span>回收站</span>
@@ -2791,6 +2834,18 @@ function App() {
         onPermanentDeleteProject={handlePermanentDeleteProject}
         onRestoreTask={handleRestoreTask}
         onPermanentDeleteTask={handlePermanentDeleteTask}
+      />
+
+      <ButlerDrawer
+        open={butlerOpen}
+        activeTab={butlerInitialTab}
+        onTabChange={setButlerInitialTab}
+        projectMap={projectMap}
+        nowMs={nowMs}
+        onClose={() => setButlerOpen(false)}
+        onWorkspaceMutated={refreshActiveLists}
+        onPendingCountChange={setPendingActionCount}
+        onToast={showToast}
       />
 
       {toast && <div className="toast-pill">{toast}</div>}
